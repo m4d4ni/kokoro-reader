@@ -771,10 +771,17 @@ function setMedia() {
 
 /* ---------- reader ---------- */
 let markEl = null;
+// Keep the sentence being read in the upper part of the screen (about a fifth of the way down).
+const READ_LINE = 0.2;
+function toReading(el, smooth) {
+  const sc = $('#scroll'), r = el.getBoundingClientRect(), box = sc.getBoundingClientRect();
+  const top = Math.max(0, sc.scrollTop + (r.top - box.top) - sc.clientHeight * READ_LINE);
+  sc.scrollTo({ top, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+}
 function mark(i, smooth = true) {
   if (markEl) markEl.classList.remove('on');
   markEl = document.querySelector(`.s[data-i="${i}"]`);
-  if (markEl) { markEl.classList.add('on'); if (follow) markEl.scrollIntoView({ block: 'center', behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' }); }
+  if (markEl) { markEl.classList.add('on'); if (follow) toReading(markEl, smooth); }
   drawPos();
 }
 let restLeft = [];
