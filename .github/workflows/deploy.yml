@@ -1,0 +1,54 @@
+# Publishes Kokoro Reader to GitHub Pages every time you push to main.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Stop before publishing if a script has a syntax error.
+      - name: Check the app's code
+        run: |
+          for f in kokoro-core.js tts-worker.js; do cp "$f" "/tmp/check-$f.mjs"; node --check "/tmp/check-$f.mjs"; done
+          node --check sw.js
+          node -e "const s=require('fs').readFileSync('index.html','utf8');const m=s.match(/<script>\n([\s\S]*?)<\/script>/);new Function(m[1]);console.log('index.html script OK')"
+
+      # A new cache name for every release, so iPhones load the new version.
+      - name: Stamp this release
+        run: sed -i "s/kokoro-reader-v1/kokoro-reader-${GITHUB_SHA::8}/" sw.js
+
+      - name: Collect the site files
+        run: |
+          mkdir _site
+          cp -r index.html *.js *.png manifest.webmanifest lib model voices _site/
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
