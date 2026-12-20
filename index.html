@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kokoro Reader</title>
+<meta name="claude:search" content="A PDF book reader that reads books aloud with the Kokoro neural voice, running entirely on the phone and offline after one download. Import a PDF, and it strips running headers, footers, page numbers and footnotes, rebuilds paragraphs, and highlights each sentence as it is spoken. It can also import .m4b audiobooks made by a companion script and follow along sentence by sentence. A library of books remembers your place in each one. Similar to an audiobook or text-to-speech reading app.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kokoro">
+<meta name="theme-color" content="#ffd60a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111113);--ink:light-dark(#141416,#ecebe7);--mute:light-dark(#6b6b73,#9b9ba4);--line:light-dark(#e8e7e2,#2a2a30);--card:light-dark(#f5f4f0,#1c1c20);--band:light-dark(#ffd60a,#2a2508);--bandink:light-dark(#141416,#ffd60a);--hi:light-dark(#ffe45c,#5c4b00);--btn:light-dark(#141416,#ffd60a);--btnink:light-dark(#fff,#141416);--ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;--read:"Literata",Georgia,"Times New Roman",serif;--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--ui);overflow-x:clip}
+button,.btn{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:44px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #0a84ff;outline-offset:2px}
+.pri{background:var(--btn);color:var(--btnink);padding:0 20px;font-weight:600}
+.sec{background:var(--card);padding:0 16px;font-weight:600}
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+
+<!-- ===================== LIBRARY ===================== -->
+<style>
+#lib{min-height:100%}
+.band{background:var(--band);color:var(--bandink);padding:calc(28px + var(--st)) max(20px,var(--sr)) 28px max(20px,var(--sl))}
+.wrap{max-width:760px;margin:0 auto}
+.band h1{font:800 clamp(34px,9vw,48px)/1.05 var(--ui);letter-spacing:-.02em;margin:0}
+.band .sub{margin:8px 0 22px;font-size:17px;opacity:.85}
+.cont{display:grid;grid-template-columns:88px minmax(0,1fr);gap:16px;align-items:center;background:var(--bg);color:var(--ink);border-radius:20px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.12)}
+.cont img,.cov{width:88px;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.18);display:block}
+.cont h2{font:700 19px/1.2 var(--read);margin:0 0 4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.meta{color:var(--mute);font-size:14px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:8px 0 10px}
+.bar i{display:block;height:100%;background:var(--ink);border-radius:3px}
+.empty{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;justify-items:start}
+.empty svg{width:min(320px,80vw);height:auto}
+.sect{padding:24px max(20px,var(--sr)) 8px max(20px,var(--sl))}
+.sect h3{font:700 22px/1.2 var(--ui);margin:0 0 12px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.vcard{background:var(--card);border-radius:18px;padding:16px;display:grid;gap:10px}
+.vcard b{font-size:17px}
+.vrow{display:flex;gap:10px;flex-wrap:wrap}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:22px 16px;padding-bottom:40px}
+.book{position:relative;text-align:left;display:block;min-height:0;padding:0;border-radius:10px}
+.book .cov{width:100%}
+.book .cov.blank{display:grid;place-items:center;padding:12px;font:600 15px/1.25 var(--read);text-align:center;color:var(--mute)}
+.book h4{font:600 15px/1.25 var(--ui);margin:8px 0 2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.book .bar{margin:6px 0 0;height:4px}
+.more{position:absolute;top:6px;right:6px;width:36px;min-height:36px;height:36px;border-radius:18px;background:rgba(20,20,22,.6);color:#fff}
+.more svg.i{width:18px;height:18px}
+.foot{color:var(--mute);font-size:14px;padding:8px max(20px,var(--sl)) calc(28px + var(--sb))}
+h3 .btn{font-size:16px}
+.imp{margin:-2px 0 20px}.imp .btn{font-size:16px;padding:0 16px}
+#file,#afile{position:absolute;opacity:0;width:1px;height:1px}
+</style>
+<div id="lib">
+  <header class="band"><div class="wrap">
+    <h1>Kokoro Reader</h1>
+    <p class="sub">Your PDF books, read aloud by a natural voice that runs on this phone.</p>
+    <div id="hero"></div>
+  </div></header>
+  <section class="sect"><div class="wrap">
+    <h3>Voice</h3>
+    <div class="vcard" id="vcard"></div>
+  </div></section>
+  <section class="sect"><div class="wrap">
+    <h3>Library</h3>
+    <div class="vrow imp"><label class="btn pri" for="file"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Import PDF<input id="file" type="file" accept="application/pdf,.pdf"></label><label class="btn sec" for="afile"><svg class="i" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2M4 14h3v6H4zM17 14h3v6h-3z"/></svg>Import audiobook<input id="afile" type="file"></label></div>
+    <div class="shelf" id="shelf"></div>
+  </div></section>
+  <p class="foot wrap">Books, your place in them and the voice model are kept on this device only. Nothing is uploaded.<br>Voice: Kokoro-82M by hexgrad (Apache 2.0). Built with ONNX Runtime Web, PDF.js and eSpeak NG.</p>
+</div>
+
+<!-- ===================== READER ===================== -->
+<style>
+#rd{height:100%;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:4px;padding:calc(6px + var(--st)) max(8px,var(--sr)) 6px max(8px,var(--sl));background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.top .t{flex:1;font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;padding:0 4px}
+.top button{min-width:44px;padding:0 8px}
+#scroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#text{max-width:680px;margin:0 auto;padding:16px max(22px,var(--sr)) 200px max(22px,var(--sl));font:var(--fs,19px)/1.65 var(--read)}
+.pg{content-visibility:auto;contain-intrinsic-size:auto 900px}
+.pn{font:600 13px/1 var(--ui);color:var(--mute);display:flex;align-items:center;gap:10px;margin:28px 0 14px}
+.pn::after{content:"";flex:1;height:1px;background:var(--line)}
+#text p{margin:0 0 1em}
+#text h2{font:700 1.3em/1.2 var(--read);margin:1.4em 0 .6em}
+.s{border-radius:4px;transition:background .2s;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:1px 0}
+.s.on{background:var(--hi)}
+.player{position:fixed;left:0;right:0;bottom:0;z-index:6;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-top:1px solid var(--line);padding:8px max(16px,var(--sr)) calc(10px + var(--sb)) max(16px,var(--sl))}
+.pin{max-width:680px;margin:0 auto}
+#seek{width:100%;accent-color:var(--ink);height:28px;margin:0}
+.lbl{display:flex;justify-content:space-between;gap:12px;color:var(--mute);font-size:13px;margin-top:-2px}
+.ctl{display:grid;grid-template-columns:1fr auto auto auto 1fr;align-items:center;gap:10px;margin-top:4px}
+.ctl .pill{background:var(--card);padding:0 14px;font-weight:600;font-size:15px;border-radius:22px;justify-self:start;max-width:100%}
+.ctl .pill:last-child{justify-self:end}
+.ctl .pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.skip{width:48px;height:48px}
+.skip svg.i{width:26px;height:26px}
+#play{width:68px;height:68px;border-radius:34px;background:var(--btn);color:var(--btnink)}
+#play svg{width:30px;height:30px;fill:currentColor;stroke:none}
+#play.wait svg{display:none}
+#play.wait::after{content:"";width:26px;height:26px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+#status{text-align:center;color:var(--mute);font-size:13px;min-height:18px;margin-top:2px}
+#follow{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(170px + var(--sb));z-index:6;background:var(--btn);color:var(--btnink);padding:0 18px;border-radius:22px;font-weight:600;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+</style>
+<div id="rd" hidden>
+  <div class="top">
+    <button data-a="back" aria-label="Library"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="t" id="rtitle"></div>
+    <button data-a="toc" aria-label="Contents"><svg class="i" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+    <button data-a="settings" aria-label="Reading settings"><svg class="i" viewBox="0 0 24 24"><path d="M3 19l5-13 5 13M4.8 14.5h6.4M15 19l3.2-8 3.2 8M16 16.8h4.4"/></svg></button>
+  </div>
+  <div id="scroll"><article id="text"></article></div>
+  <button id="follow" data-a="follow" hidden>Back to reading position</button>
+  <div class="player"><div class="pin">
+    <input id="seek" type="range" min="0" max="0" value="0" aria-label="Position in book">
+    <div class="lbl"><span id="where"></span><span id="left"></span></div>
+    <div class="ctl">
+      <button class="pill" data-a="speed" aria-label="Reading speed"><span id="spdl">1.0×</span></button>
+      <button class="skip" data-a="prev" aria-label="Previous sentence"><svg class="i" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
+      <button id="play" data-a="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="pico" d="M7 4.5v15l12.5-7.5z"/></svg></button>
+      <button class="skip" data-a="next" aria-label="Next sentence"><svg class="i" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
+      <button class="pill" data-a="settings" aria-label="Voice"><span id="vl">Heart</span></button>
+    </div>
+    <div id="status"></div>
+  </div></div>
+</div>
+
+<!-- ===================== SHEETS, BUSY, TOAST ===================== -->
+<style>
+#veil{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--bg);border-radius:22px 22px 0 0;max-height:88%;overflow-y:auto;padding:8px max(20px,var(--sr)) calc(24px + var(--sb)) max(20px,var(--sl));box-shadow:0 -10px 40px rgba(0,0,0,.25)}
+#sheet .grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 10px}
+#sheet .in{max-width:640px;margin:0 auto}
+#sheet h2{font:700 22px/1.2 var(--ui);margin:6px 0 14px;display:flex;justify-content:space-between;align-items:center}
+#sheet h4{font:600 13px/1.3 var(--ui);color:var(--mute);margin:22px 0 8px}
+.list{display:grid;border-radius:14px;background:var(--card);overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;min-height:50px;padding:6px 14px;border-bottom:1px solid var(--line);width:100%;text-align:left;border-radius:0;justify-content:flex-start}
+.row:last-child{border-bottom:0}
+.row .grow{flex:1;display:grid}
+.row small{color:var(--mute);font-size:13px}
+.row.sel{font-weight:700}
+.row .ck{color:var(--ink);visibility:hidden}.row.sel .ck{visibility:visible}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:12px;padding:3px;gap:3px}
+.seg button{min-height:40px;border-radius:9px;font-weight:600;font-size:15px}
+.seg button.sel{background:var(--bg);box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.sw{appearance:none;-webkit-appearance:none;width:51px;height:31px;border-radius:16px;background:var(--line);position:relative;flex:none;margin:0;cursor:pointer;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
+.sw:checked{background:#34c759}.sw:checked::after{transform:translateX(20px)}
+.rng{display:flex;align-items:center;gap:12px}.rng input{flex:1;accent-color:var(--ink);height:32px}
+.rng b{min-width:52px;text-align:right}
+.note{color:var(--mute);font-size:14px;margin:8px 2px 0}
+.gp{display:flex;gap:10px}.gp input{flex:1;font:inherit;font-size:16px;padding:0 14px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.toc{max-height:46vh;overflow-y:auto}
+#busy{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:24px}
+#busy .box{background:var(--bg);border-radius:20px;padding:22px;width:min(360px,100%)}
+#busy .bar{height:8px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(14px + var(--st));z-index:40;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-size:15px;max-width:min(92vw,520px);box-shadow:0 8px 26px rgba(0,0,0,.25)}
+</style>
+<div id="veil" hidden data-a="close"></div>
+<div id="sheet" hidden role="dialog" aria-modal="true"><div class="grab"></div><div class="in" id="sin"></div></div>
+<div id="busy" hidden><div class="box"><b id="btxt">Reading PDF</b><div class="bar"><i id="bbar" style="width:0"></i></div><div class="meta" id="bsub"></div></div></div>
+<div id="toast" hidden></div>
+
+<script src="lib/pdf.min.js"></script>
+<script>
+{
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const IC = {
+  play: 'M7 4.5v15l12.5-7.5z',
+  pause: 'M7 4.5h3.5v15H7zM13.5 4.5H17v15h-3.5z',
+  dots: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/></svg>',
+  check: '<svg class="i ck" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  spk: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h4l5-4v13l-5-4H4zM16.5 8.5a5 5 0 010 7"/></svg>',
+};
+const median = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+const pct = (a, p) => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(b.length * p))]; };
+const mode = a => { const m = new Map(); let best = null, n = 0; for (const x of a) { const c = (m.get(x) || 0) + 1; m.set(x, c); if (c > n) { n = c; best = x; } } return best; };
+const fmtLen = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const fmtTime = s => { s = Math.max(0, Math.round(s / 60)); return s < 60 ? `${s} min left` : `${Math.floor(s / 60)} h ${s % 60} min left`; };
+let toastT = 0;
+function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); }
+
+/* ---------- storage: IndexedDB with in-memory fallback ---------- */
+const mem = { meta: new Map(), raw: new Map(), files: new Map() };
+let dbp = null;
+function db() {
+  if (!dbp) dbp = new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open('kokoro-reader', 1);
+      r.onupgradeneeded = () => { for (const s of ['meta', 'raw', 'files']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    } catch (e) { rej(e); }
+  });
+  return dbp;
+}
+async function tx(store, mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => { const t = d.transaction(store, mode); const r = fn(t.objectStore(store)); t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error); });
+}
+const iget = (s, k) => tx(s, 'readonly', x => x.get(k)).catch(() => mem[s].get(k));
+const iput = (s, k, v) => tx(s, 'readwrite', x => x.put(v, k)).catch(() => { mem[s].set(k, v); });
+const idel = (s, k) => tx(s, 'readwrite', x => x.delete(k)).catch(() => mem[s].delete(k));
+const iall = s => tx(s, 'readonly', x => x.getAll()).catch(() => [...mem[s].values()]);
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+
+/* ---------- settings ---------- */
+const DEF = { engine: 'kokoro', voice: 'af_heart', speed: 1, fs: 19, hf: true, pn: true, fn: true, cite: true, threads: (navigator.hardwareConcurrency || 2) >= 4 ? 2 : 1, sys: '' };
+const set = Object.assign({}, DEF, LS.get('kr.set', {}));
+const saveSet = () => LS.set('kr.set', set);
+const VOICES = [
+  ['af_heart', 'Heart', 'American, female, warm'], ['af_bella', 'Bella', 'American, female, bright'], ['af_nicole', 'Nicole', 'American, female, soft'],
+  ['af_aoede', 'Aoede', 'American, female'], ['af_kore', 'Kore', 'American, female'], ['af_sarah', 'Sarah', 'American, female'], ['af_nova', 'Nova', 'American, female'],
+  ['af_sky', 'Sky', 'American, female'], ['af_alloy', 'Alloy', 'American, female'], ['af_jessica', 'Jessica', 'American, female'], ['af_river', 'River', 'American, female'],
+  ['am_michael', 'Michael', 'American, male, calm'], ['am_fenrir', 'Fenrir', 'American, male, deep'], ['am_puck', 'Puck', 'American, male, lively'], ['am_echo', 'Echo', 'American, male'],
+  ['am_eric', 'Eric', 'American, male'], ['am_liam', 'Liam', 'American, male'], ['am_onyx', 'Onyx', 'American, male'], ['am_adam', 'Adam', 'American, male'], ['am_santa', 'Santa', 'American, male, jolly'],
+  ['bf_emma', 'Emma', 'British, female, clear'], ['bf_isabella', 'Isabella', 'British, female'], ['bf_alice', 'Alice', 'British, female'], ['bf_lily', 'Lily', 'British, female'],
+  ['bm_george', 'George', 'British, male, classic'], ['bm_fable', 'Fable', 'British, male, storyteller'], ['bm_lewis', 'Lewis', 'British, male'], ['bm_daniel', 'Daniel', 'British, male'],
+];
+const vname = id => (VOICES.find(v => v[0] === id) || [, id])[1];
+
+/* ---------- sample book (built in, so the voice can be tried at once) ---------- */
+const SAMPLE = {
+  id: 'sample', title: 'Welcome to Kokoro Reader', pages: 1, added: 0, cover: '', sample: true, blocks: [
+    { k: 'h', p: 0, x: 'Welcome to Kokoro Reader' },
+    { k: 'p', p: 0, x: 'This short guide is a sample book, so you can hear the voice before importing anything. Press play below, or tap any sentence to start reading from there.' },
+    { k: 'h', p: 0, x: 'Importing a book' },
+    { k: 'p', p: 0, x: 'Go back to the library and tap Import PDF. The reader pulls the text out of every page, removes running headers, footers and page numbers, joins words that were split across lines, and rebuilds the paragraphs. Footnotes and citation marks can be skipped as well.' },
+    { k: 'h', p: 0, x: 'Listening' },
+    { k: 'p', p: 0, x: 'The Kokoro voice runs entirely on your phone. The first time, it downloads a voice model of about ninety megabytes, and after that it works without an internet connection. Change the voice or the reading speed with the Aa button at the top.' },
+    { k: 'h', p: 0, x: 'Picking up where you left off' },
+    { k: 'p', p: 0, x: 'Your place in every book is saved as you listen. Close the app, come back tomorrow, and press Resume.' },
+  ],
+};
+
+/* ---------- PDF extraction ---------- */
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+
+// Turn pdf.js text items into lines: [text, x, yFromTop, fontSize, width]
+function linesOf(items, vp) {
+  const out = [];
+  let cur = null;
+  const flush = () => { if (cur && cur.t.trim()) out.push([cur.t.replace(/\s+/g, ' ').trim(), Math.round(cur.x0), Math.round(cur.y * 10) / 10, Math.round(cur.s * 10) / 10, Math.round(cur.x1 - cur.x0)]); cur = null; };
+  for (const it of items) {
+    if (!it.str) { if (it.hasEOL) flush(); continue; }
+    const tr = pdfjsLib.Util.transform(vp.transform, it.transform);
+    if (Math.abs(tr[1]) > Math.abs(tr[0]) * 0.3 || Math.abs(tr[2]) > Math.abs(tr[3]) * 0.3) continue; // rotated or vertical text
+    const s = Math.hypot(tr[2], tr[3]) || it.height || 10, x = tr[4], y = tr[5], w = it.width * vp.scale;
+    if (cur && Math.abs(y - cur.y) <= Math.max(cur.s, s) * 0.5 && x >= cur.x1 - cur.s * 2) {
+      // drop raised footnote markers such as ¹ or 12 printed small above the line
+      if (s < cur.s * 0.8 && y < cur.y - s * 0.15 && /^[\d*†‡§,\s]+$/.test(it.str)) { cur.x1 = Math.max(cur.x1, x + w); continue; }
+      if (x - cur.x1 > Math.min(s, cur.s) * 0.15 && !/\s$/.test(cur.t) && !/^\s/.test(it.str)) cur.t += ' ';
+      cur.t += it.str; cur.x1 = Math.max(cur.x1, x + w); if (s > cur.s && it.str.trim().length > 1) cur.s = s;
+    } else {
+      flush();
+      cur = { t: it.str, x0: x, x1: x + w, y, s };
+    }
+    if (it.hasEOL) flush();
+  }
+  flush();
+  return { w: Math.round(vp.width), h: Math.round(vp.height), l: out };
+}
+
+/* ---------- smart clean-up: raw lines -> headings and paragraphs ---------- */
+const LIG = { 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st' };
+const fix = t => t.replace(/[\uFB00-\uFB06]/g, c => LIG[c] || c).replace(/\u00ad/g, '').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/[\u00a0\u2000-\u200a]/g, ' ').replace(/\s+/g, ' ').trim();
+const PN = /^[\s\-–—•|·\[(]*(?:page|pg\.?|p\.)?\s*(?:\d{1,4}|(?=[ivxlcdm])m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))(?:\s*(?:of|\/)\s*\d{1,4})?[\s\-–—•|·\])]*$/i;
+const keyOf = t => t.toLowerCase().replace(/\d+/g, '#').replace(/[^a-z#]+/g, ' ').trim();
+const endsSentence = t => /[.!?:;"”’)\]]$/.test(t);
+
+function clean(raw, o) {
+  const N = raw.length, rep = { hf: 0, pn: 0, fn: 0 };
+  const hist = new Map();
+  for (const pg of raw) for (const L of pg.l) { const k = Math.round(L[3] * 2) / 2; hist.set(k, (hist.get(k) || 0) + L[0].length); }
+  let body = 10, best = -1;
+  for (const [k, v] of hist) if (v > best) { best = v; body = k; }
+
+  // header and footer candidates: the top and bottom lines of each page
+  const cand = raw.map(pg => {
+    const ord = pg.l.map((_, i) => i).sort((a, b) => pg.l[a][2] - pg.l[b][2]);
+    return { top: ord.slice(0, 3).filter(i => pg.l[i][2] < pg.h * 0.15), bot: ord.slice(-3).filter(i => pg.l[i][2] > pg.h * 0.85) };
+  });
+  const keys = raw.map((pg, n) => ({ top: new Set(cand[n].top.map(i => keyOf(pg.l[i][0]))), bot: new Set(cand[n].bot.map(i => keyOf(pg.l[i][0]))) }));
+  const glob = { top: new Map(), bot: new Map() };
+  for (const k of keys) for (const z of ['top', 'bot']) for (const x of k[z]) glob[z].set(x, (glob[z].get(x) || 0) + 1);
+  const drop = raw.map(() => new Set());
+  raw.forEach((pg, n) => {
+    for (const z of ['top', 'bot']) for (const i of cand[n][z]) {
+      const t = pg.l[i][0].trim();
+      if (PN.test(t)) { if (o.pn) { drop[n].add(i); rep.pn++; } continue; }
+      if (!o.hf || N < 3) continue;
+      const k = keyOf(t);
+      if (k.replace(/[^a-z]/g, '').length < 3) continue;
+      let near = 0;
+      for (let m = Math.max(0, n - 6); m <= Math.min(N - 1, n + 6); m++) if (m !== n && keys[m][z].has(k)) near++;
+      if (near >= 2 || glob[z].get(k) >= Math.max(3, N * 0.2)) { drop[n].add(i); rep.hf++; }
+    }
+  });
+
+  // words seen anywhere in the book, to tell real hyphens (well-known) from line-break hyphens (extraordi-nary)
+  const seen = new Set();
+  for (const pg of raw) for (const L of pg.l) for (const w of L[0].toLowerCase().match(/[a-z]+(?:-[a-z]+)*/g) || []) seen.add(w);
+  const joinHyphen = (a, b) => { const w1 = (a.match(/([A-Za-z]+)-$/) || [])[1] || '', w2 = (b.match(/^[a-z]+/) || [''])[0]; const lo = w1.toLowerCase(); return seen.has(lo + '-' + w2) && !seen.has(lo + w2) ? a + b : a.slice(0, -1) + b; };
+  const blocks = [];
+  let cur = null;
+  raw.forEach((pg, n) => {
+    let L = pg.l.filter((_, i) => !drop[n].has(i));
+    if (o.fn && L.length > 3) { // footnotes: a run of small text at the bottom that starts with a marker
+      const ord = L.map((_, i) => i).sort((a, b) => L[a][2] - L[b][2]);
+      const small = [];
+      for (let j = ord.length - 1; j >= 0; j--) { const x = L[ord[j]]; if (x[3] <= body * 0.88 && x[2] > pg.h * 0.5) small.push(ord[j]); else break; }
+      if (small.length && small.length < L.length * 0.6 && small.some(i => /^\s*[\d*†‡§¹²³⁴⁵⁶⁷⁸⁹]/.test(L[i][0]))) {
+        const s = new Set(small); rep.fn += s.size; L = L.filter((_, i) => !s.has(i));
+      }
+    }
+    const bl = L.filter(x => Math.abs(x[3] - body) <= body * 0.15);
+    const dys = [];
+    for (let i = 1; i < L.length; i++) { const d = L[i][2] - L[i - 1][2]; if (d > 0 && d < body * 3) dys.push(d); }
+    const lh = median(dys) || body * 1.3;
+    const left = mode(bl.map(x => Math.round(x[1] / 2) * 2)) ?? 0;
+    const full = pct(bl.map(x => x[4]), 0.9) || pg.w * 0.6;
+    let prev = null, cap = '';
+    for (const x of L) {
+      let t = fix(x[0]);
+      if (/^[A-Z]$/.test(t) && x[3] >= body * 1.8) { cap = t; continue; } // decorative drop cap
+      if (cap) { t = cap + t; cap = ''; }
+      if (o.cite) t = t.replace(/\s?\[\d+(?:\s*[,–-]\s*\d+)*\]/g, '');
+      t = t.replace(/(?:\s?\.){4,}\s*[\divxlc]*\s*$/i, '').trim(); // table-of-contents dot leaders
+      if (!t) continue;
+      if (x[3] >= body * 1.18 && t.length < 140) {
+        if (cur && cur.k === 'h' && prev && prev[3] >= body * 1.18 && x[2] - prev[2] < x[3] * 2.2 && x[2] > prev[2]) cur.x += ' ' + t;
+        else { cur = { k: 'h', p: n, x: t }; blocks.push(cur); }
+        prev = x; continue;
+      }
+      let np = !cur || cur.k !== 'p';
+      if (!np) {
+        if (!prev) np = endsSentence(cur.x) && /^[A-Z"“‘'(\d]/.test(t);
+        else {
+          const dy = x[2] - prev[2];
+          if (dy > lh * 1.5) np = true;
+          else if (dy < -lh) np = endsSentence(cur.x);
+          else if (x[1] > left + body * 0.8 && x[1] < left + body * 5 && endsSentence(cur.x)) np = true;
+          else if (prev[4] < full * 0.7 && endsSentence(cur.x)) np = true;
+        }
+      }
+      if (np) { cur = { k: 'p', p: n, x: t }; blocks.push(cur); }
+      else if (/[a-z]-$/.test(cur.x) && /^[a-z]/.test(t)) cur.x = joinHyphen(cur.x, t);
+      else cur.x += ' ' + t;
+      prev = x;
+    }
+  });
+  return { blocks: blocks.filter(b => /[A-Za-z0-9]/.test(b.x)), rep, body };
+}
+
+/* ---------- sentences ---------- */
+const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('en', { granularity: 'sentence' }) : null;
+function chunk(s) {
+  const out = [];
+  while (s.length > 260) {
+    let cut = -1;
+    for (const re of [/[;:—–]\s/g, /,\s/g, /\s/g]) {
+      let m, b = -1;
+      while ((m = re.exec(s)) && m.index < 230) b = m.index + m[0].length;
+      if (b > 80) { cut = b; break; }
+    }
+    if (cut < 0) cut = 230;
+    out.push(s.slice(0, cut).trim()); s = s.slice(cut).trim();
+  }
+  if (s) out.push(s);
+  return out;
+}
+function split(t) {
+  const parts = SEG ? Array.from(SEG.segment(t), x => x.segment) : (t.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g) || [t]);
+  const out = [];
+  for (let p of parts) {
+    p = p.trim(); if (!p) continue;
+    if (out.length && (p.length < 4 || /^[a-z]/.test(p))) { out[out.length - 1] += ' ' + p; continue; }
+    out.push(p);
+  }
+  return out.flatMap(chunk);
+}
+
+/* ---------- state ---------- */
+let book = null, B = [], S = [], rep = null, cur = 0, playing = false, follow = true;
+const posKey = id => 'kr.pos.' + id;
+
+/* ---------- library ---------- */
+async function books() {
+  const list = (await iall('meta')).sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
+  return [...list, SAMPLE];
+}
+function progressOf(m) { const p = LS.get(posKey(m.id), null); return p && m.n ? Math.min(1, (p.i + 1) / m.n) : 0; }
+async function drawLibrary() {
+  const list = await books();
+  const last = list.find(b => b.id === LS.get('kr.last', '')) || null;
+  const hero = $('#hero');
+  if (last) {
+    const p = LS.get(posKey(last.id), null), f = progressOf(last);
+    hero.innerHTML = `<div class="cont">${last.cover ? `<img alt="" src="${esc(last.cover)}">` : `<div class="cov blank"></div>`}
+      <div><h2>${esc(last.title)}</h2><div class="meta">${p ? `${last.audio ? 'Audiobook' : `Page ${p.p + 1} of ${last.pages}`} · ${Math.round(f * 100)}%` : 'Not started'}</div>
+      <div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>
+      <button class="pri" data-a="open" data-id="${esc(last.id)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="${IC.play}"/></svg>Resume</button></div></div>`;
+  } else {
+    hero.innerHTML = `<div class="empty">
+      <svg viewBox="0 0 320 150" aria-hidden="true"><path d="M20 128c40-14 90-14 138 0V28C110 14 60 14 20 28z" fill="#fff"/><path d="M300 128c-40-14-90-14-142 0V28c52-14 102-14 142 0z" fill="#fff"/><path d="M158 28v100" stroke="#141416" stroke-width="3"/><path d="M20 128c40-14 90-14 138 0M300 128c-40-14-90-14-142 0" fill="none" stroke="#141416" stroke-width="4" stroke-linecap="round"/><g stroke="#c9c6bd" stroke-width="5" stroke-linecap="round"><path d="M42 50h92M42 66h92M42 82h70M180 50h96M180 66h96"/></g><path d="M180 82h66" stroke="#ffd60a" stroke-width="12" stroke-linecap="round"/><path d="M180 82h66" stroke="#141416" stroke-width="5" stroke-linecap="round"/><g fill="none" stroke="#141416" stroke-width="4" stroke-linecap="round"><path d="M262 96q10 10 0 20M276 90q18 16 0 32"/></g></svg>
+      <button class="pri" data-a="open" data-id="sample">Listen to the welcome guide</button></div>`;
+  }
+  $('#shelf').innerHTML = list.map(b => {
+    const f = progressOf(b);
+    return `<div class="book"><button class="book" data-a="open" data-id="${esc(b.id)}" aria-label="Open ${esc(b.title)}">
+      ${b.cover ? `<img class="cov" alt="" src="${esc(b.cover)}">` : `<div class="cov blank">${esc(b.title)}</div>`}</button>
+      <h4>${esc(b.title)}</h4><div class="meta">${b.sample ? 'Sample guide' : b.audio ? `Audiobook · ${fmtLen(b.dur)}` : `${b.pages} pages`}${f ? ` · ${Math.round(f * 100)}%` : ''}</div>
+      ${f ? `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ''}
+      ${b.sample ? '' : `<button class="more" data-a="more" data-id="${esc(b.id)}" aria-label="Options for ${esc(b.title)}">${IC.dots}</button>`}</div>`;
+  }).join('');
+  drawVoiceCard();
+}
+
+/* ---------- voice engine (Kokoro in workers) ---------- */
+const MODEL = { parts: ['model/kokoro-int8.part0.wasm', 'model/kokoro-int8.part1.wasm', 'model/kokoro-int8.part2.wasm', 'model/kokoro-int8.part3.wasm'], bytes: 92361271, key: 'model:kokoro-int8-v1' };
+const eng = { state: 'none', got: 0, workers: [], voices: new Set(), rtf: 0, err: '' };
+const SR = 24000;
+
+// Model and voice files are shipped inside .wasm containers (one custom section): return where the payload starts and ends.
+function payload(u) {
+  let o = 8;
+  const leb = () => { let r = 0, s = 0, b; do { b = u[o++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; };
+  if (u[0] !== 0 || u[1] !== 0x61 || u[o++] !== 0) throw new Error('bad voice file');
+  const size = leb(), start = o, nl = leb(); o += nl;
+  return [o, start + size];
+}
+async function unwrapBlob(b) { const [s, e] = payload(new Uint8Array(await b.slice(0, 64).arrayBuffer())); return b.slice(s, e); }
+
+function drawVoiceCard() {
+  const c = $('#vcard'); if (!c) return;
+  const mb = n => (n / 1e6).toFixed(0);
+  if (eng.state === 'ready') c.innerHTML = `<b>Kokoro voice is ready</b><div class="meta">Reading with ${esc(vname(set.voice))}. Works offline.${eng.rtf ? ' ' + speedNote() : ''}</div><div class="vrow"><button class="sec" data-a="settings">Change voice</button></div>`;
+  else if (eng.state === 'downloading') c.innerHTML = `<b>Downloading the Kokoro voice</b><div class="bar"><i style="width:${Math.min(100, eng.got / MODEL.bytes * 100).toFixed(1)}%"></i></div><div class="meta">${mb(eng.got)} of ${mb(MODEL.bytes)} MB. Keep this screen open.</div>`;
+  else if (eng.state === 'loading') c.innerHTML = `<b>Starting the Kokoro voice…</b><div class="meta">Loading the model into memory. This takes a few seconds.</div>`;
+  else c.innerHTML = `<b>Get the Kokoro voice</b><div class="meta">${eng.err ? esc(eng.err) + ' ' : ''}A one-time download of 92 MB. After that, books are read aloud fully on this phone, even in airplane mode. Use Wi-Fi if you can.</div>
+    <div class="vrow"><button class="pri" data-a="dl"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}</div>`;
+}
+function speedNote() { const x = eng.rtf.toFixed(1); return eng.rtf >= 1.1 ? `This phone makes speech ${x}× faster than it is spoken, so playback is smooth.` : `This phone makes speech at ${x}× real time, so there may be short pauses between sentences.`; }
+function engStatus(msg) { const s = $('#status'); if (s) s.textContent = msg || ''; }
+
+async function fetchModel() {
+  const blobs = [];
+  eng.got = 0;
+  for (const url of MODEL.parts) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('Download failed (' + r.status + ')');
+    if (r.body && r.body.getReader) {
+      const rd = r.body.getReader(), chunks = [];
+      let tick = 0;
+      for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); eng.got += value.length; if (Date.now() - tick > 200) { tick = Date.now(); drawVoiceCard(); engStatus(`Downloading voice ${(eng.got / MODEL.bytes * 100).toFixed(0)}%`); } }
+      blobs.push(await unwrapBlob(new Blob(chunks)));
+    } else { const b = await r.blob(); eng.got += b.size; blobs.push(await unwrapBlob(b)); drawVoiceCard(); }
+  }
+  return new Blob(blobs, { type: 'application/octet-stream' });
+}
+
+async function startEngine(download) {
+  if (eng.state === 'downloading' || eng.state === 'loading' || eng.state === 'ready') return;
+  try {
+    let blob = await iget('files', MODEL.key);
+    if (!blob && !download) return;
+    if (!blob) {
+      eng.state = 'downloading'; eng.err = ''; drawVoiceCard();
+      blob = await fetchModel();
+      try { await iput('files', MODEL.key, blob); } catch {}
+    }
+    eng.state = 'loading'; drawVoiceCard(); engStatus('Starting the voice…');
+    await bootWorkers(blob);
+    eng.state = 'ready'; drawVoiceCard(); engStatus('');
+    await ensureVoice(set.voice);
+    pump();
+  } catch (e) {
+    eng.state = 'none'; eng.err = ('Something went wrong: ' + (e.message || e)).replace(/\.*$/, '.'); drawVoiceCard(); engStatus('');
+    toast('The voice could not start. ' + (e.message || ''));
+  }
+}
+
+function bootWorkers(blob) {
+  for (const w of eng.workers) w.w.terminate();
+  eng.workers = []; eng.voices.clear();
+  const n = Math.max(1, Math.min(2, set.threads));
+  return Promise.all(Array.from({ length: n }, (_, k) => new Promise((res, rej) => {
+    const w = new Worker(new URL('tts-worker.js', location.href), { type: 'module' });
+    const slot = { w, busy: null, ok: false };
+    w.onmessage = e => onWorker(slot, e.data, res, rej);
+    w.onerror = e => { e.preventDefault && e.preventDefault(); if (!slot.ok) rej(new Error(e.message || 'voice engine failed to load')); else crashed(); };
+    eng.workers.push(slot);
+    w.postMessage({ type: 'init', blob });
+  })));
+}
+function crashed() {
+  if (set.threads > 1) { set.threads = 1; saveSet(); toast('The phone ran low on memory, so the voice now uses one engine.'); }
+  eng.state = 'none'; eng.inflight.clear(); startEngine(false);
+}
+async function ensureVoice(id) {
+  if (eng.voices.has(id)) return;
+  let buf = await iget('files', 'voice:' + id);
+  if (!buf) {
+    const r = await fetch('voices/' + id + '.wasm');
+    if (!r.ok) throw new Error('voice file missing');
+    const u = new Uint8Array(await r.arrayBuffer()), [s, e] = payload(u);
+    buf = u.slice(s, e).buffer;
+    try { await iput('files', 'voice:' + id, buf); } catch {}
+  }
+  for (const s of eng.workers) s.w.postMessage({ type: 'voice', name: id, buf: buf.slice(0) });
+  eng.voices.add(id);
+}
+
+/* playback queue */
+const au = new Audio(); au.preload = 'auto';
+const pv = new Audio();
+const cache = new Map();      // sentence index -> blob url
+eng.inflight = new Map();     // sentence index -> worker slot
+let epoch = 0, waiting = false, gapT = 0;
+const AHEAD = 6;
+
+function wav(pcm) {
+  const n = pcm.length, b = new ArrayBuffer(44 + n * 2), v = new DataView(b);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, SR, true); v.setUint32(28, SR * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
+  return new Blob([b], { type: 'audio/wav' });
+}
+const SILENT = URL.createObjectURL(wav(new Float32Array(1200)));
+
+function onWorker(slot, m, res, rej) {
+  if (m.type === 'ready') { slot.ok = true; res && res(); return; }
+  if (m.type === 'error' && m.where === 'init') { rej && rej(new Error(m.message)); return; }
+  if (m.type === 'audio' || m.type === 'error') {
+    slot.busy = null;
+    const [ep, i] = String(m.id).split(':').map(Number);
+    if (m.id && String(m.id).startsWith('pv')) { if (m.type === 'audio') { pv.src = URL.createObjectURL(wav(m.pcm)); pv.play().catch(() => {}); } pump(); return; }
+    if (eng.inflight.get(i) === slot) eng.inflight.delete(i);
+    if (ep === epoch) {
+      if (m.type === 'audio') {
+        cache.set(i, URL.createObjectURL(wav(m.pcm)));
+        const r = (m.pcm.length / SR) / (m.ms / 1000) * eng.workers.length;
+        eng.rtf = eng.rtf ? eng.rtf * 0.8 + r * 0.2 : r;
+        if (waiting && i === cur && playing) startClip();
+      } else { cache.set(i, SILENT); toast('Skipped a sentence the voice could not read.'); if (waiting && i === cur && playing) startClip(); }
+    }
+    pump();
+  }
+}
+function pump() {
+  if (book && book.audio) return;
+  if (eng.state !== 'ready' || set.engine !== 'kokoro' || !S.length) return;
+  const want = playing ? AHEAD : 2;
+  for (const slot of eng.workers) {
+    if (slot.busy || !slot.ok) continue;
+    let pick = -1;
+    for (let i = cur; i < Math.min(S.length, cur + want); i++) if (!cache.has(i) && !eng.inflight.has(i)) { pick = i; break; }
+    if (pick < 0) break;
+    if (!eng.voices.has(set.voice)) { ensureVoice(set.voice).then(pump).catch(() => {}); return; }
+    slot.busy = pick; eng.inflight.set(pick, slot);
+    slot.w.postMessage({ type: 'gen', id: epoch + ':' + pick, text: S[pick].t, voice: set.voice, speed: set.speed });
+  }
+  for (const [i, u] of cache) if (i < cur - 1 || i > cur + AHEAD + 4) { if (u !== SILENT) URL.revokeObjectURL(u); cache.delete(i); }
+}
+function resetAudio() {
+  epoch++;
+  for (const u of cache.values()) if (u !== SILENT) URL.revokeObjectURL(u);
+  cache.clear(); eng.inflight.clear();
+}
+
+/* iPhone voice fallback */
+const sys = { voices: [] };
+function loadSys() { try { sys.voices = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); } catch {} }
+if ('speechSynthesis' in window) { loadSys(); try { speechSynthesis.onvoiceschanged = loadSys; } catch {} }
+function sysSpeak() {
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(S[cur].t);
+    const v = sys.voices.find(x => x.voiceURI === set.sys); if (v) u.voice = v;
+    u.rate = Math.min(2, Math.max(0.5, set.speed)); u.lang = v ? v.lang : 'en-US';
+    u.onend = () => { if (playing && set.engine === 'system') advance(); };
+    speechSynthesis.speak(u);
+  } catch { toast('The iPhone voice is not available here.'); stop(); }
+}
+
+/* ---------- transport ---------- */
+function setPlayIcon() {
+  $('#pico').setAttribute('d', playing ? IC.pause : IC.play);
+  $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  $('#play').classList.toggle('wait', playing && waiting);
+  try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {}
+}
+function play() {
+  if (!S.length) return;
+  if (book.audio) return audPlay();
+  if (set.engine === 'kokoro' && eng.state !== 'ready') {
+    if (eng.state === 'none') return askVoice();
+    toast('The voice is still getting ready. It will start by itself.');
+  }
+  // unlock audio on iPhone inside the tap
+  if (set.engine === 'kokoro') { try { au.src = SILENT; au.play().catch(() => {}); } catch {} }
+  playing = true; follow = true; $('#follow').hidden = true;
+  startClip(); setMedia();
+}
+function stop() {
+  playing = false; waiting = false; clearTimeout(gapT);
+  try { au.pause(); } catch {}
+  try { if (set.engine === 'system') speechSynthesis.cancel(); } catch {}
+  setPlayIcon(); engStatus('');
+}
+function startClip() {
+  clearTimeout(gapT);
+  mark(cur); savePos();
+  if (!playing) return setPlayIcon();
+  if (set.engine === 'system') { waiting = false; setPlayIcon(); return sysSpeak(); }
+  const u = cache.get(cur);
+  if (u) {
+    waiting = false; au.src = u;
+    au.play().catch(() => { playing = false; setPlayIcon(); toast('Tap play to continue.'); });
+    engStatus('');
+  } else {
+    waiting = true;
+    engStatus(eng.state === 'ready' ? 'Preparing speech…' : eng.state === 'downloading' ? 'Downloading voice…' : 'Starting the voice…');
+  }
+  setPlayIcon(); pump();
+}
+function advance() {
+  if (cur >= S.length - 1) { stop(); toast('You reached the end of the book.'); return; }
+  const prevB = S[cur].b; cur++;
+  const gap = S[cur].b !== prevB ? (B[S[cur].b].k === 'h' || B[prevB].k === 'h' ? 550 : 320) : 0;
+  if (gap && set.engine === 'kokoro') { mark(cur); pump(); gapT = setTimeout(startClip, gap); } else startClip();
+}
+au.onended = () => { if (book && book.audio) { stop(); toast('You reached the end of the book.'); return; } if (playing && au.src !== SILENT) advance(); };
+
+/* ---------- audiobooks made on the Mac with pdf2audiobook ---------- */
+const AUD = { url: '', id: '', seek: null };
+function audLoad() {
+  if (AUD.id === book.id) return;
+  if (AUD.url) URL.revokeObjectURL(AUD.url);
+  AUD.url = URL.createObjectURL(book.blob); AUD.id = book.id;
+  au.src = AUD.url; au.load();
+}
+function audDrop() { if (AUD.url) { try { au.pause(); } catch {} URL.revokeObjectURL(AUD.url); } AUD.url = ''; AUD.id = ''; }
+function seekTo(ms) { if (au.readyState >= 1) { try { au.currentTime = ms / 1000; } catch { AUD.seek = ms; } } else AUD.seek = ms; }
+au.addEventListener('loadedmetadata', () => { if (AUD.seek != null && book && book.audio) { au.currentTime = AUD.seek / 1000; AUD.seek = null; } });
+function audPlay() {
+  audLoad();
+  au.playbackRate = set.speed; try { au.preservesPitch = true; } catch {}
+  playing = true; waiting = false; follow = true; $('#follow').hidden = true; setPlayIcon(); engStatus('');
+  au.play().then(() => { au.playbackRate = set.speed; }).catch(() => { playing = false; setPlayIcon(); toast('Tap play again to start.'); });
+  setMedia();
+}
+function audSync() {
+  if (!book || !book.audio || !S.length) return;
+  const ms = au.currentTime * 1000 + 40;
+  let lo = 0, hi = S.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (S[m].a <= ms) lo = m; else hi = m - 1; }
+  if (lo !== cur) { cur = lo; mark(cur); savePos(); } else drawPos();
+}
+au.addEventListener('timeupdate', audSync);
+au.addEventListener('pause', () => { if (book && book.audio && playing) { playing = false; setPlayIcon(); savePos(); } });
+au.addEventListener('play', () => { if (book && book.audio && !playing) { playing = true; setPlayIcon(); } });
+
+// Read the sentence timings that pdf2audiobook stores in the .m4b (lyrics tag) and the cover picture.
+async function readM4b(file) {
+  let o = 0, moov = null;
+  while (o + 8 <= file.size) {
+    const h = new DataView(await file.slice(o, o + 16).arrayBuffer());
+    let sz = h.getUint32(0), hl = 8;
+    const t = String.fromCharCode(h.getUint8(4), h.getUint8(5), h.getUint8(6), h.getUint8(7));
+    if (sz === 1) { sz = Number(h.getBigUint64(8)); hl = 16; } else if (sz === 0) sz = file.size - o;
+    if (sz < 8) break;
+    if (t === 'moov') { moov = new Uint8Array(await file.slice(o + hl, o + sz).arrayBuffer()); break; }
+    o += sz;
+  }
+  if (!moov) return {};
+  const dv = new DataView(moov.buffer), out = {};
+  const walk = (s, e) => {
+    for (let p = s; p + 8 <= e;) {
+      const sz = dv.getUint32(p), t = String.fromCharCode(...moov.subarray(p + 4, p + 8));
+      if (sz < 8 || p + sz > e) break;
+      if (t === 'udta' || t === 'ilst') walk(p + 8, p + sz);
+      else if (t === 'meta') walk(p + 12, p + sz);
+      else if (t === '\xa9lyr' || t === 'covr') {
+        const ds = dv.getUint32(p + 8), pay = moov.subarray(p + 24, p + 8 + ds);
+        if (t === 'covr') out.cover = pay.slice(); else out.lyrics = new TextDecoder().decode(pay);
+      }
+      p += sz;
+    }
+  };
+  walk(0, moov.length);
+  return out;
+}
+async function importAudio(file) {
+  try {
+    busy('Opening ' + file.name, 0.1);
+    const head = new Uint8Array(await file.slice(4, 8).arrayBuffer());
+    if (String.fromCharCode(...head) !== 'ftyp') {
+      $('#busy').hidden = true;
+      return sheet(`<h2>Not an audiobook file</h2><p>Pick the .m4b file made by pdf2audiobook on your Mac. To add a PDF, use Import PDF.</p><button class="pri" data-a="close">OK</button>`);
+    }
+    const m = await readM4b(file);
+    let sync = null;
+    try { sync = m.lyrics && JSON.parse(m.lyrics); } catch {}
+    if (!sync || !sync.kokoroReader || !Array.isArray(sync.blocks)) {
+      $('#busy').hidden = true;
+      return sheet(`<h2>No read-along text in this file</h2><p>Kokoro Reader can follow along with audiobooks made by the pdf2audiobook script on your Mac. This file doesn't include the text, so open it in Apple Books instead.</p><button class="pri" data-a="close">OK</button>`);
+    }
+    let cover = '';
+    if (m.cover) {
+      try {
+        const bm = await createImageBitmap(new Blob([m.cover], { type: 'image/jpeg' }));
+        const c = document.createElement('canvas'); c.width = 260; c.height = Math.round(260 * bm.height / bm.width);
+        c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height); cover = c.toDataURL('image/jpeg', 0.78);
+      } catch {}
+    }
+    busy('Saving the audiobook on this phone', 0.5, `${(file.size / 1e6).toFixed(0)} MB`);
+    const id = 'a' + Date.now().toString(36);
+    const n = sync.blocks.reduce((k, b) => k + b[2].length, 0);
+    try { await iput('files', 'audio:' + id, file.slice(0, file.size, 'audio/mp4')); }
+    catch (e) { $('#busy').hidden = true; return sheet(`<h2>Not enough space</h2><p>The phone would not let the app keep this ${(file.size / 1e6).toFixed(0)} MB file. Free up some space and try again.</p><button class="pri" data-a="close">OK</button>`); }
+    await iput('raw', id, sync.blocks);
+    await iput('meta', id, { id, title: sync.title || file.name.replace(/\.m4[ab]$/i, ''), pages: sync.pages || 0, added: Date.now(), cover, audio: true, voice: sync.voice, dur: sync.duration || 0, n });
+    $('#busy').hidden = true;
+    await openBook(id);
+    toast('Audiobook ready. It follows the text as it plays.');
+  } catch (e) {
+    $('#busy').hidden = true;
+    sheet(`<h2>Could not open this audiobook</h2><p>${esc((e && e.message) || 'The file may be damaged.')}</p><button class="pri" data-a="close">OK</button>`);
+  }
+}
+$('#afile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); });
+function jump(i, keepPlaying = playing) {
+  cur = Math.max(0, Math.min(S.length - 1, i));
+  if (book.audio) { seekTo(S[cur].a); follow = true; $('#follow').hidden = true; mark(cur); savePos(); if (keepPlaying && !playing) audPlay(); return; }
+  try { au.pause(); } catch {}
+  try { if (set.engine === 'system') speechSynthesis.cancel(); } catch {}
+  playing = keepPlaying; follow = true; $('#follow').hidden = true;
+  startClip();
+}
+function setMedia() {
+  try {
+    const ms = navigator.mediaSession; if (!ms) return;
+    ms.metadata = new MediaMetadata({ title: book.title, artist: 'Kokoro Reader', artwork: book.cover ? [{ src: book.cover, sizes: '260x347', type: 'image/jpeg' }] : [] });
+    ms.setActionHandler('play', () => { if (!playing) { if (au.src && au.src !== SILENT && !waiting) { playing = true; au.play().catch(() => {}); setPlayIcon(); } else play(); } });
+    ms.setActionHandler('pause', stop);
+    ms.setActionHandler('previoustrack', () => jump(cur - 1));
+    ms.setActionHandler('nexttrack', () => jump(cur + 1));
+    for (const [k, d] of [['seekbackward', -15], ['seekforward', 15]]) ms.setActionHandler(k, book.audio ? (e => { au.currentTime = Math.max(0, au.currentTime + (e.seekOffset || Math.abs(d)) * Math.sign(d)); }) : null);
+    ms.setActionHandler('seekto', book.audio ? (e => { au.currentTime = e.seekTime; }) : null);
+  } catch {}
+}
+
+/* ---------- reader ---------- */
+let markEl = null;
+function mark(i, smooth = true) {
+  if (markEl) markEl.classList.remove('on');
+  markEl = document.querySelector(`.s[data-i="${i}"]`);
+  if (markEl) { markEl.classList.add('on'); if (follow) markEl.scrollIntoView({ block: 'center', behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' }); }
+  drawPos();
+}
+let restLeft = [];
+function drawPos() {
+  if (!S.length) return;
+  const s = $('#seek'); s.max = S.length - 1; s.value = cur;
+  $('#where').textContent = book.sample ? 'Welcome guide' : `Page ${S[cur].p + 1} of ${book.pages} · ${Math.round((cur + 1) / S.length * 100)}%`;
+  $('#left').textContent = fmtTime(book.audio ? Math.max(0, book.dur / 1000 - (au.currentTime || S[cur].a / 1000)) / set.speed : restLeft[cur] / (14.5 * set.speed));
+}
+function savePos() {
+  if (!book || !S.length) return;
+  LS.set(posKey(book.id), { i: cur, p: S[cur].p, snip: S[cur].t.slice(0, 60), t: Date.now() });
+}
+function build() {
+  let blocks;
+  if (book.audio) { blocks = null; rep = null; }
+  else if (book.sample) { blocks = book.blocks; rep = null; }
+  else { const r = clean(book.raw, set); blocks = r.blocks; rep = r.rep; }
+  B = []; S = [];
+  if (book.audio) for (const [k, p, ss] of book.raw) {
+    const bi = B.length, ids = [];
+    for (const [t, a] of ss) { ids.push(S.length); S.push({ t, b: bi, p: p - 1, a }); }
+    if (ids.length) B.push({ k, p: p - 1, s: ids });
+  }
+  else for (const b of blocks) {
+    const bi = B.length, ss = [];
+    for (const t of split(b.x)) { ss.push(S.length); S.push({ t, b: bi, p: b.p }); }
+    if (ss.length) B.push({ k: b.k, p: b.p, s: ss });
+  }
+  restLeft = new Array(S.length); let acc = 0;
+  for (let i = S.length - 1; i >= 0; i--) { acc += S[i].t.length; restLeft[i] = acc; }
+  let html = '', lastP = -1;
+  for (const b of B) {
+    if (b.p !== lastP) { if (lastP >= 0) html += '</section>'; html += `<section class="pg" data-p="${b.p}">${book.sample ? '' : `<div class="pn">Page ${b.p + 1}</div>`}`; lastP = b.p; }
+    const tag = b.k === 'h' ? 'h2' : 'p';
+    html += `<${tag}>` + b.s.map(i => `<span class="s" data-i="${i}">${esc(S[i].t)}</span>`).join(' ') + `</${tag}>`;
+  }
+  $('#text').innerHTML = html + (lastP >= 0 ? '</section>' : '');
+  if (book.sample) SAMPLE.n = S.length;
+  if (book.id !== 'sample' && !book.n) { book.n = S.length; iget('meta', book.id).then(m => { if (m) { m.n = S.length; iput('meta', book.id, m); } }); }
+}
+function restorePos() {
+  const p = LS.get(posKey(book.id), null);
+  cur = 0;
+  if (p) {
+    if (S[p.i] && S[p.i].t.startsWith(p.snip)) cur = p.i;
+    else { const k = S.findIndex(s => s.t.startsWith(p.snip)); cur = k >= 0 ? k : Math.min(p.i, S.length - 1); }
+  }
+}
+async function openBook(id) {
+  stop(); resetAudio(); audDrop();
+  let m = id === 'sample' ? SAMPLE : await iget('meta', id);
+  if (!m) { LS.del('kr.last'); return showLib(); }
+  book = Object.assign({}, m);
+  if (!book.sample) {
+    book.raw = await iget('raw', id);
+    if (!book.raw) { toast('This book could not be loaded.'); return showLib(); }
+    if (book.audio) { book.blob = await iget('files', 'audio:' + id); if (!book.blob) { toast('The audio for this book is missing. Import it again.'); return showLib(); } }
+    m.opened = Date.now(); iput('meta', id, m);
+  }
+  LS.set('kr.last', id); LS.set('kr.view', 'reader');
+  $('#rtitle').textContent = book.title;
+  $('#lib').hidden = true; $('#rd').hidden = false;
+  document.documentElement.style.setProperty('--fs', set.fs + 'px');
+  build(); restorePos(); drawLabels();
+  if (book.audio) { audLoad(); seekTo(S[cur] ? S[cur].a : 0); }
+  follow = true; $('#scroll').scrollTop = 0;
+  requestAnimationFrame(() => mark(cur, false));
+  setMedia(); pump();
+}
+function showLib() {
+  stop(); audDrop(); book = null; S = []; B = [];
+  LS.set('kr.view', 'lib');
+  $('#rd').hidden = true; $('#lib').hidden = false;
+  drawLibrary();
+}
+function drawLabels() { $('#spdl').textContent = set.speed.toFixed(set.speed * 100 % 10 ? 2 : 1) + '×'; $('#vl').textContent = book && book.audio ? vname(book.voice || '') : set.engine === 'kokoro' ? vname(set.voice) : 'iPhone voice'; }
+
+/* ---------- sheets ---------- */
+function sheet(html) { $('#sin').innerHTML = html; $('#sheet').hidden = false; $('#veil').hidden = false; $('#sheet').scrollTop = 0; }
+function closeSheet() { $('#sheet').hidden = true; $('#veil').hidden = true; }
+function askVoice() {
+  sheet(`<h2>Download the Kokoro voice?</h2><p>The natural voice is a one-time 92 MB download. After that it reads every book on this phone, even offline.</p>
+    <div class="vrow" style="display:grid;gap:10px"><button class="pri" data-a="dl">Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}<button class="sec" data-a="close">Not now</button></div>`);
+}
+function settingsSheet() {
+  const engSeg = `<div class="seg"><button class="${set.engine === 'kokoro' ? 'sel' : ''}" data-a="eng" data-v="kokoro">Kokoro</button><button class="${set.engine === 'system' ? 'sel' : ''}" data-a="eng" data-v="system">iPhone voice</button></div>`;
+  let voices;
+  if (set.engine === 'kokoro') {
+    voices = (eng.state === 'ready' ? '' : `<p class="note">${eng.state === 'none' ? 'Download the voice to hear previews.' : 'The voice is getting ready…'}</p>`) +
+      `<div class="list">` + VOICES.map(v => `<div class="row ${v[0] === set.voice ? 'sel' : ''}" style="padding-right:4px"><button class="row" style="border:0;padding:0;flex:1;min-height:44px" data-a="vsel" data-v="${v[0]}">${IC.check}<span class="grow"><span>${v[1]}</span><small>${v[2]}</small></span></button><button data-a="vprev" data-v="${v[0]}" aria-label="Preview ${v[1]}" style="width:44px">${IC.spk}</button></div>`).join('') + `</div>`;
+  } else {
+    loadSys();
+    voices = sys.voices.length ? `<div class="list">` + sys.voices.map(v => `<button class="row ${v.voiceURI === set.sys ? 'sel' : ''}" data-a="ssel" data-v="${esc(v.voiceURI)}">${IC.check}<span class="grow"><span>${esc(v.name)}</span><small>${esc(v.lang)}</small></span></button>`).join('') + `</div><p class="note">Tip: in iPhone Settings, Accessibility, Spoken Content, Voices, you can download enhanced voices.</p>` : `<p class="note">No built-in English voices were found in this browser.</p>`;
+  }
+  const tog = (id, label, sub) => `<label class="row" for="${id}"><span class="grow"><span>${label}</span><small>${sub}</small></span><input class="sw" type="checkbox" id="${id}" ${set[id.slice(4)] ? 'checked' : ''}></label>`;
+  const aud = book && book.audio;
+  sheet(`<h2>Reading <button class="sec" data-a="close">Done</button></h2>
+    ${aud ? `<h4>Voice</h4><p class="note">This audiobook was made on your Mac with the ${esc(vname(book.voice || ''))} voice. Speed and text size still work here.</p>` : `<h4>Voice</h4>${engSeg}<div style="height:10px"></div>${voices}`}
+    <h4>Speed</h4><div class="rng"><input id="spd" type="range" min="0.6" max="2" step="0.05" value="${set.speed}" aria-label="Reading speed"><b id="spdv">${set.speed.toFixed(2)}×</b></div>
+    <h4>Text size</h4><div class="rng"><button class="sec" data-a="fs" data-v="-1" aria-label="Smaller text">A−</button><input id="fsr" type="range" min="15" max="28" step="1" value="${set.fs}" aria-label="Text size"><button class="sec" data-a="fs" data-v="1" aria-label="Larger text">A+</button></div>
+    ${aud ? '' : `<h4>PDF clean-up</h4><div class="list">
+      ${tog('opt-hf', 'Skip running headers and footers', 'Book and chapter titles repeated on every page')}
+      ${tog('opt-pn', 'Skip page numbers', 'Numbers at the top or bottom of pages')}
+      ${tog('opt-fn', 'Skip footnotes', 'Small notes at the bottom of a page, and their markers')}
+      ${tog('opt-cite', 'Skip citation marks', 'Reference numbers such as [12] or [3, 4]')}</div>
+      ${rep ? `<p class="note">In this book: ${rep.hf} header and footer lines, ${rep.pn} page numbers and ${rep.fn} footnote lines are hidden and not read.</p>` : ''}
+    <h4>Performance</h4><div class="seg"><button class="${set.threads === 1 ? 'sel' : ''}" data-a="thr" data-v="1">1 engine</button><button class="${set.threads === 2 ? 'sel' : ''}" data-a="thr" data-v="2">2 engines</button></div>
+    <p class="note">Two engines prepare speech about twice as fast but use more memory. Choose one engine on older iPhones.${eng.rtf ? ' ' + speedNote() : ''}</p>`}`);
+}
+function tocSheet() {
+  const heads = B.map((b, k) => [b, k]).filter(([b]) => b.k === 'h' && S[b.s[0]].t.length < 90);
+  sheet(`<h2>Contents <button class="sec" data-a="close">Done</button></h2>
+    ${book.sample ? '' : `<h4>Go to page</h4><form class="gp" id="gpf"><input id="gpi" type="number" inputmode="numeric" min="1" max="${book.pages}" placeholder="1 to ${book.pages}" aria-label="Page number"><button class="pri" type="submit">Go</button></form>`}
+    <h4>Sections</h4>${heads.length ? `<div class="list toc">${heads.map(([b]) => `<button class="row" data-a="jump" data-i="${b.s[0]}"><span class="grow"><span>${esc(b.s.map(i => S[i].t).join(' '))}</span><small>${book.sample ? '' : 'Page ' + (b.p + 1)}</small></span></button>`).join('')}</div>` : '<p class="note">No section headings were found in this PDF. Use Go to page instead.</p>'}`);
+}
+
+/* ---------- import ---------- */
+function busy(txt, f, sub = '') { $('#busy').hidden = false; $('#btxt').textContent = txt; $('#bbar').style.width = (f * 100).toFixed(1) + '%'; $('#bsub').textContent = sub; }
+async function importPdf(file) {
+  try {
+    busy('Opening ' + file.name, 0);
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    const N = pdf.numPages;
+    let title = file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ');
+    try { const t = ((await pdf.getMetadata()).info || {}).Title; if (t && t.trim().length > 2 && !/^(untitled|microsoft|document\d*$)|\.(docx?|pdf|indd)$/i.test(t.trim())) title = t.trim(); } catch {}
+    let cover = '';
+    try {
+      const p1 = await pdf.getPage(1), v0 = p1.getViewport({ scale: 1 }), vp = p1.getViewport({ scale: 260 / v0.width });
+      const c = document.createElement('canvas'); c.width = vp.width | 0; c.height = vp.height | 0;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      await p1.render({ canvasContext: g, viewport: vp }).promise;
+      cover = c.toDataURL('image/jpeg', 0.75);
+    } catch {}
+    const raw = []; let chars = 0;
+    for (let n = 1; n <= N; n++) {
+      const pg = await pdf.getPage(n), vp = pg.getViewport({ scale: 1 });
+      const tc = await pg.getTextContent();
+      const r = linesOf(tc.items, vp); raw.push(r);
+      for (const l of r.l) chars += l[0].length;
+      if (n % 3 === 0 || n === N) busy('Reading the text', n / N, `Page ${n} of ${N}`);
+      pg.cleanup();
+    }
+    pdf.destroy();
+    $('#busy').hidden = true;
+    if (chars < N * 25) return sheet(`<h2>No text to read</h2><p>This PDF looks like scanned pages, which are pictures of text, so there is nothing the voice can read. Try a PDF where you can select and copy the words.</p><button class="pri" data-a="close">OK</button>`);
+    const id = 'b' + Date.now().toString(36);
+    await iput('raw', id, raw);
+    await iput('meta', id, { id, title, pages: N, added: Date.now(), cover, chars });
+    await openBook(id);
+    if (rep && (rep.hf + rep.pn + rep.fn)) toast(`Cleaned up: ${rep.hf} header and footer lines, ${rep.pn} page numbers, ${rep.fn} footnote lines.`, 4200);
+  } catch (e) {
+    $('#busy').hidden = true;
+    sheet(`<h2>Could not open this PDF</h2><p>${/password/i.test(e && e.message) ? 'It is protected with a password.' : esc((e && e.message) || 'The file may be damaged.')}</p><button class="pri" data-a="close">OK</button>`);
+  }
+}
+$('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importPdf(f); });
+
+/* ---------- events ---------- */
+const ACT = {
+  open: a => openBook(a.dataset.id),
+  back: () => showLib(),
+  play: () => playing ? stop() : play(),
+  prev: () => jump(cur - 1),
+  next: () => jump(cur + 1),
+  follow: () => { follow = true; $('#follow').hidden = true; mark(cur); },
+  toc: () => tocSheet(),
+  settings: () => settingsSheet(),
+  close: () => closeSheet(),
+  speed: () => { const P = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]; const k = P.findIndex(x => x > set.speed + 0.001); set.speed = k < 0 ? P[0] : P[k]; saveSet(); drawLabels(); drawPos(); speedChanged(); },
+  dl: () => {
+    closeSheet(); if (set.engine !== 'kokoro') { set.engine = 'kokoro'; saveSet(); drawLabels(); }
+    if (book && S.length) { try { au.src = SILENT; au.play().catch(() => {}); } catch {} playing = true; startClip(); } // start reading as soon as the voice is ready
+    startEngine(true);
+  },
+  usesys: () => { set.engine = 'system'; saveSet(); closeSheet(); drawLabels(); if (book) play(); else toast('The iPhone voice is on. Open a book and press play.'); },
+  eng: a => { const was = playing; stop(); set.engine = a.dataset.v; saveSet(); drawLabels(); settingsSheet(); if (set.engine === 'kokoro' && eng.state === 'none') askVoice(); else if (was) play(); },
+  vsel: async a => { set.voice = a.dataset.v; saveSet(); drawLabels(); drawVoiceCard(); const was = playing; resetAudio(); if (eng.state === 'ready') await ensureVoice(set.voice).catch(() => {}); settingsSheet(); if (was) { try { au.pause(); } catch {} startClip(); } else pump(); },
+  vprev: async a => {
+    if (eng.state !== 'ready') return toast('Download the voice first to hear previews.');
+    try { pv.src = SILENT; pv.play().catch(() => {}); } catch {}
+    await ensureVoice(a.dataset.v);
+    const slot = eng.workers.find(s => !s.busy) || eng.workers[0];
+    slot.busy = 'pv'; slot.w.postMessage({ type: 'gen', id: 'pv:' + Date.now(), text: `Hello, I'm ${vname(a.dataset.v)}. This is how your books will sound.`, voice: a.dataset.v, speed: set.speed });
+  },
+  ssel: a => { set.sys = a.dataset.v; saveSet(); settingsSheet(); if (playing) sysSpeak(); },
+  fs: a => { set.fs = Math.max(15, Math.min(28, set.fs + Number(a.dataset.v))); saveSet(); document.documentElement.style.setProperty('--fs', set.fs + 'px'); const r = $('#fsr'); if (r) r.value = set.fs; if (follow) mark(cur); },
+  thr: async a => { const n = Number(a.dataset.v); if (n === set.threads) return; set.threads = n; saveSet(); settingsSheet(); if (eng.state === 'ready') { const was = playing; stop(); eng.state = 'none'; resetAudio(); await startEngine(false); settingsSheet(); if (was) play(); } },
+  jump: a => { closeSheet(); jump(Number(a.dataset.i)); },
+  more: a => { const id = a.dataset.id; iget('meta', id).then(m => m && sheet(`<h2>${esc(m.title)}</h2><p class="meta">${m.audio ? 'Audiobook, ' + fmtLen(m.dur) : m.pages + ' pages'}, added ${new Date(m.added).toLocaleDateString()}</p><div style="display:grid;gap:10px"><button class="pri" data-a="open" data-id="${esc(id)}">Open</button><button class="sec" data-a="restart" data-id="${esc(id)}">Start from the beginning</button><button class="sec" style="color:#e5372b" data-a="del" data-id="${esc(id)}">Remove from library</button></div>`)); },
+  restart: a => { LS.del(posKey(a.dataset.id)); closeSheet(); openBook(a.dataset.id); },
+  del: async a => { const id = a.dataset.id; await idel('meta', id); await idel('raw', id); await idel('files', 'audio:' + id); LS.del(posKey(id)); if (LS.get('kr.last', '') === id) LS.del('kr.last'); closeSheet(); drawLibrary(); toast('Removed from your library.'); },
+};
+document.addEventListener('click', e => {
+  const s = e.target.closest('.s');
+  if (s && !getSelection().toString()) { const i = Number(s.dataset.i); if (book && book.audio) jump(i, true); else if (playing) jump(i); else { cur = i; mark(cur); savePos(); play(); } return; }
+  const a = e.target.closest('[data-a]');
+  if (!a) return;
+  if (a.dataset.a === 'open' && a.closest('#sheet')) closeSheet();
+  const f = ACT[a.dataset.a]; if (f) { e.preventDefault(); f(a, e); }
+});
+function speedChanged() { if (book && book.audio) { au.playbackRate = set.speed; drawPos(); return; } const was = playing && set.engine === 'kokoro'; resetAudio(); if (was) pump(); if (playing && set.engine === 'system') sysSpeak(); }
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'spd') { set.speed = Number(t.value); $('#spdv').textContent = set.speed.toFixed(2) + '×'; saveSet(); drawLabels(); drawPos(); if (book && book.audio) au.playbackRate = set.speed; }
+  if (t.id === 'fsr') { set.fs = Number(t.value); saveSet(); document.documentElement.style.setProperty('--fs', set.fs + 'px'); }
+  if (t.id === 'seek') { const i = Number(t.value); $('#where').textContent = book && !book.sample ? `Page ${S[i].p + 1} of ${book.pages} · ${Math.round((i + 1) / S.length * 100)}%` : ''; }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'spd') speedChanged();
+  if (t.id === 'seek') jump(Number(t.value));
+  if (t.id && t.id.startsWith('opt-')) {
+    set[t.id.slice(4)] = t.checked; saveSet();
+    if (book && !book.sample) { const snip = S[cur] && S[cur].t.slice(0, 60); const was = playing; stop(); resetAudio(); build(); const k = S.findIndex(s => s.t.startsWith(snip)); cur = k >= 0 ? k : Math.min(cur, S.length - 1); mark(cur); savePos(); settingsSheet(); if (was) play(); }
+  }
+});
+document.addEventListener('submit', e => { if (e.target.id === 'gpf') { e.preventDefault(); const p = Number($('#gpi').value) - 1; const i = S.findIndex(s => s.p >= p); if (i >= 0) { closeSheet(); jump(i); } else toast('That page has no readable text.'); } });
+const sc = $('#scroll');
+for (const ev of ['touchmove', 'wheel']) sc.addEventListener(ev, () => { if (follow && playing) { follow = false; $('#follow').hidden = false; } }, { passive: true });
+document.addEventListener('keydown', e => {
+  if ($('#rd').hidden || e.target.closest('input,textarea')) return;
+  if (e.key === ' ') { e.preventDefault(); playing ? stop() : play(); }
+  else if (e.key === 'ArrowRight') jump(cur + 1); else if (e.key === 'ArrowLeft') jump(cur - 1);
+  else if (e.key === 'Escape') closeSheet();
+});
+addEventListener('pagehide', savePos);
+document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
+
+/* ---------- boot ---------- */
+// offline start-up when the app is hosted on its own site (not available inside Claude)
+try { if ('serviceWorker' in navigator && !/(^|\.)claude(usercontent)?\.(ai|com)$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {}
+drawLabels();
+(async () => {
+  const last = LS.get('kr.last', ''), view = LS.get('kr.view', 'lib');
+  if (view === 'reader' && last) await openBook(last); else await drawLibrary();
+  startEngine(false); // loads the voice by itself if it was downloaded before
+})();
+}
+</script>
+</body>
+</html>

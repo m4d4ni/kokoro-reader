@@ -1,0 +1,15 @@
+{
+  "name": "Kokoro Reader",
+  "short_name": "Kokoro",
+  "description": "PDF books and audiobooks, read aloud by the Kokoro voice on your phone.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffd60a",
+  "theme_color": "#ffd60a",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
