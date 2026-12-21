@@ -1,1 +1,8 @@
 .DS_Store
+
+# books and audio made with tools/pdf2audiobook.py stay on this Mac
+*.pdf
+*.m4b
+*.txt
+!README.txt
+.*.audiobook-work/

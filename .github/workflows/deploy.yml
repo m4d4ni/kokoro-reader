@@ -4,6 +4,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'tools/**' # changes to the converter don't need a new website release
   workflow_dispatch: # lets you run it by hand from the Actions tab
 
 permissions:
