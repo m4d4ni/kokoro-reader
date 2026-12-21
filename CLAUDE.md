@@ -1,0 +1,144 @@
+# Kokoro Reader: notes for Claude
+
+Kokoro Reader is a personal iPhone web app that reads PDF books aloud with the Kokoro-82M voice,
+fully on the device. A companion Mac script turns PDFs into `.m4b` audiobooks that the app can
+play with read-along highlighting. This file is the hand-over for new sessions: read it first.
+
+## Working with the owner
+
+- Ask before assuming anything about the owner, his devices or his books. Confirm, then act.
+- No em dashes anywhere: UI text, docs, commit messages, replies. Use commas, colons or parentheses.
+- UI copy is short, plain and in sentence case. iPhone is the main target (390 px wide, safe areas).
+- He pushes from his Mac terminal. Claude's Cowork shell can read the repo but cannot `git push`
+  (blocked by policy), and git there leaves `.lock` files unless delete permission is granted.
+  Give him the exact `git add / commit / push` commands instead.
+
+## Repository map
+
+| Path | What it is |
+|---|---|
+| `index.html` | The whole app: HTML, CSS and one inline script (no bundler, no framework) |
+| `kokoro-core.js` | Text to phonemes to tokens to audio, using ONNX Runtime Web (ES module) |
+| `tts-worker.js` | Module worker wrapping `kokoro-core.js`; the page runs 1 or 2 of them |
+| `sw.js` | Service worker: caches the app shell so it opens offline (not the model) |
+| `manifest.webmanifest`, `*.png` | Home Screen install: name, icons, theme colour `#ffd60a` |
+| `lib/` | Vendored libraries: `ort.wasm.min.js` + `ort-wasm-simd-threaded.{js,wasm}` (onnxruntime-web 1.20.1), `phonemizer.js` (1.2.1, eSpeak NG), `pdf.min.js` + `pdf.worker.min.js` (pdfjs-dist 3.11.174) |
+| `model/kokoro-int8.part0-3.wasm` | Kokoro v1.0 int8 ONNX model (92,361,271 bytes) in 4 parts |
+| `voices/*.wasm` | 28 English voices (af_, am_, bf_, bm_), float32 [510, 256] each |
+| `tools/pdf2audiobook.py` | Mac converter, PDF to `.m4b` (see below). Not deployed |
+| `tools/README.md` | How to run the converter |
+| `.github/workflows/deploy.yml` | CI/CD to GitHub Pages |
+
+### Why model and voice files end in `.wasm`
+
+The Claude artifact host refuses `.bin`, so each binary is wrapped as a valid WebAssembly module
+holding one custom section named `data`. `payload()` and `unwrapBlob()` in `index.html` strip the
+header. Keep this format: it works on both hosts. To rebuild, wrap the raw bytes as
+`\0asm` + version 1 + section id 0 + LEB128 size + LEB128 name length + `data` + bytes.
+
+### Model details
+
+- Source: `kokoro-v1.0.int8.onnx` from github.com/thewh1teagle/kokoro-onnx releases (model-files-v1.0).
+  Inputs `tokens` (int64 [1, n+2], padded with 0 at both ends), `style` (float32 [1, 256], the row
+  `min(n, 509)` of the voice array), `speed` (float32 [1]). Output `audio`, 24 kHz.
+- int8 was chosen over fp32 for memory: in the browser (single-thread WASM) speed is about the same.
+- Multi-threaded WASM is impossible: neither host allows cross-origin isolation headers.
+- Text normalisation and phoneme fixes in `kokoro-core.js` are ported from kokoro-js (Apache 2.0).
+  The vocab is embedded there.
+
+## How the app works (`index.html`)
+
+Script sections, in order: helpers, storage, settings, sample book, PDF extraction, clean-up,
+sentences, library, voice engine, playback queue, iPhone voice fallback, transport, audiobooks,
+reader, sheets, import, events, boot.
+
+**Storage (keep keys and shapes compatible, people have data saved):**
+- IndexedDB `kokoro-reader` v1, stores `meta`, `raw`, `files` (with in-memory fallback).
+  - `meta[id]`: `{id, title, pages, added, opened?, cover (JPEG data URL), chars, n (sentences), audio?, voice?, dur?}`
+  - `raw[id]`: PDF books: per page `{w, h, l: [[text, x, yFromTop, fontSize, width], ...]}`.
+    Audiobooks: the sync `blocks` array (below).
+  - `files`: `model:kokoro-int8-v1` (Blob), `voice:<id>` (ArrayBuffer), `audio:<bookId>` (Blob).
+- localStorage: `kr.set` (settings), `kr.pos.<bookId>` = `{i, p, snip, t}`, `kr.last`, `kr.view`.
+  Position is restored by sentence index, falling back to the `snip` text if the text changed.
+
+**PDF pipeline:** `linesOf()` (pdf.js items to lines, drops rotated text and raised footnote
+markers) then `clean()` (running headers and footers repeated on nearby pages, page numbers,
+footnotes, citations `[12]`, contents dot leaders, drop caps, hyphen rejoin using a word list of
+the whole book, paragraph rebuild, headings by font size) then `split()` (Intl.Segmenter
+sentences, long ones chunked under 260 chars) then rendered as `<span class="s" data-i>`.
+
+**Playback (Kokoro):** each sentence becomes a WAV blob played by one `HTMLAudioElement`. `pump()`
+keeps up to `AHEAD = 6` sentences in flight across the workers. `epoch` invalidates cached audio
+when voice or speed change. iOS needs the first `play()` inside a tap, so `play()` starts a
+`SILENT` clip first. Pauses: 320 ms between paragraphs, 550 ms around headings. Fallback engine:
+the iPhone's `speechSynthesis`.
+
+**Audiobooks:** `readM4b()` walks `moov/udta/meta/ilst` for the `©lyr` tag (sync JSON) and `covr`
+(cover). The whole book plays from one audio element; `audSync()` maps `currentTime` to the
+sentence. Sync JSON written by the converter:
+`{kokoroReader: 1, title, author, voice, pages, duration (ms), blocks: [[kind "h"|"p", page (1-based), [[sentence, startMs], ...]], ...]}`
+
+**Reading position:** `toReading()` keeps the current sentence at `READ_LINE = 0.2` of the
+scroll area height (near the top, as the owner asked).
+
+**Design:** yellow band `#ffd60a` (dark: `#2a2508` with yellow ink), Literata for book text, system
+font for UI, highlighter `--hi`. Light and dark themes via `light-dark()` and `data-theme`.
+
+## Deploy
+
+- GitHub repo `m4d4ni/kokoro-reader` (SHA-1 object format; a SHA-256 repo could not accept pushes).
+- `deploy.yml` on push to `main`: syntax-checks the JS, stamps `sw.js` cache name
+  `kokoro-reader-v1` with the commit SHA (so phones pick up new files), copies only
+  `index.html *.js *.png manifest.webmanifest lib model voices` to `_site`, deploys to Pages.
+  Pages source must be "GitHub Actions". Pushes that only touch `tools/**` are ignored.
+- Public site: https://m4d4ni.github.io/kokoro-reader/ (installed on the iPhone via Add to Home Screen).
+- Large pushes over HTTPS need `git config http.postBuffer 524288000` (already set in this clone).
+- A separate copy also lives as a Claude artifact (claude.ai/artifact/XGyZ6cH2pMVdyxB2GRtmwr).
+  The repository is the source of truth.
+
+## Converter: `tools/pdf2audiobook.py`
+
+Run with uv (inline script metadata, Python 3.13): `uv run tools/pdf2audiobook.py "Book.pdf"`.
+Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310`, `--engine kokoro|fish`,
+`--ref-audio` + `--ref-text`, `--keep-headers/--keep-page-numbers/--keep-footnotes/--keep-citations`,
+`--list-voices`, `--bitrate`.
+
+- Extraction with PyMuPDF; the same clean-up rules as the app, plus newer ones (below).
+- Chapters: if 3 or more headings look like CHAPTER/PART/Introduction/Notes etc. (`MAJOR`), only
+  those start chapters; other headings stay inside. Contents and index are always skipped, and
+  notes/bibliography are skipped unless footnotes are kept. Tiny sections merge into the next.
+- Speech in groups of up to ~360 chars (fewer model calls); sentence times are shared out by
+  spoken length. Chapter WAVs and timelines are cached in `.<name>.audiobook-work/` so a stopped
+  run resumes. Packaging: ffmpeg (system one if present, `aac_at` on macOS, else imageio-ffmpeg),
+  `.m4b` with chapters, cover from page 1, sync JSON in the `lyrics` tag.
+- Engines: `kokoro` uses kokoro-onnx with the fp32 model from the same GitHub release, cached in
+  `~/.cache/kokoro-audiobook`. `fish` uses mlx-speech `fish-s2-pro` (8-bit MLX, about 6.7 GB in
+  the Hugging Face cache) and clones a reference voice: by default a short Kokoro clip of `--voice`.
+- Pin: `tokenizers>=0.22.2,<1.0`. tokenizers 1.0 removed `Tokenizer.token_to_id`, which mlx-speech
+  0.6.0 needs. Remove the pin only after mlx-speech supports 1.0.
+- `.gitignore` keeps PDFs, `.m4b`, `.txt` (except README.txt) and work folders out of git.
+  Never commit the owner's books.
+
+## Status and backlog (as of 2026-12-21)
+
+- The owner reported "some bugs" in the app that he will describe later. Ask him for them first.
+- Fish engine: the tokenizers fix is in, but a full Fish run has not been confirmed yet.
+- Port the converter's newer clean-up to `clean()` in `index.html`: chapter-level grouping
+  (`MAJOR`), joining heading words on one baseline, upper-case hyphen rejoin, `Chapter I: Title`
+  labels, skipping contents and index.
+- Playback ideas (researched, not built): keep generated sentence audio in IndexedDB (compressed
+  with WebCodecs AAC, Safari 26+) so going back never regenerates; generate at 1.0x and change speed
+  with `playbackRate` + `preservesPitch`; merge short sentences for throughput; stitch long
+  segments so playback continues on the lock screen (iOS stops page JS when locked); optional
+  WebGPU engine.
+- Candidate better voices for the converter: Breeze TTS 2 (top open model, needs MLX weights),
+  Step Audio EditX, Voxtral TTS.
+
+## Testing
+
+- Serve locally: `python3 -m http.server 8765` in the repo, open http://localhost:8765/.
+- Headless check: Chrome with `--autoplay-policy=no-user-gesture-required` via Playwright; import a
+  PDF with `set_input_files('#file', ...)` or an audiobook with `#afile`, then check `.s.on` moves.
+- Syntax: the same checks as CI (`node --check` on `.mjs` copies of the module files, and
+  `new Function()` on the inline script).
+- Converter: `--text-only` and read the `.txt` before any long run.
