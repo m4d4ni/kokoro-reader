@@ -4,173 +4,222 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Kokoro Reader</title>
-<meta name="claude:search" content="A PDF book reader that reads books aloud with the Kokoro neural voice, running entirely on the phone and offline after one download. Import a PDF, and it strips running headers, footers, page numbers and footnotes, rebuilds paragraphs, and highlights each sentence as it is spoken. It can also import .m4b audiobooks made by a companion script and follow along sentence by sentence. A library of books remembers your place in each one. Similar to an audiobook or text-to-speech reading app.">
+<meta name="claude:search" content="A PDF book reader that reads books aloud with the Kokoro neural voice, running entirely on the phone and offline after one download. Import a PDF, and it strips running headers, footers, page numbers and footnotes, rebuilds paragraphs, and highlights each sentence as it is spoken. It can also import .m4b audiobooks made by a companion script and follow along sentence by sentence, with a full-screen player, sleep timer and bookmarks. Similar to an audiobook or text-to-speech reading app.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Kokoro">
-<meta name="theme-color" content="#ffd60a">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#111113);--ink:light-dark(#141416,#ecebe7);--mute:light-dark(#6b6b73,#9b9ba4);--line:light-dark(#e8e7e2,#2a2a30);--card:light-dark(#f5f4f0,#1c1c20);--band:light-dark(#ffd60a,#2a2508);--bandink:light-dark(#141416,#ffd60a);--hi:light-dark(#ffe45c,#5c4b00);--btn:light-dark(#141416,#ffd60a);--btnink:light-dark(#fff,#141416);--ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;--read:"Literata",Georgia,"Times New Roman",serif;--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111113);--ink:light-dark(#141416,#ececef);--mute:light-dark(#6e6e76,#9b9ba4);--line:light-dark(#ededf0,#2a2a30);--fill:light-dark(#f2f2f4,#1f1f23);--seg:light-dark(#fff,#3a3a40);--sheet:light-dark(#f4f4f6,#1c1c20);--cell:light-dark(#fff,#26262b);--track:light-dark(#e8e8ec,#2c2c31);--hero:light-dark(#141416,#1c1c20);--heroline:light-dark(#141416,#2a2a30);--mini:light-dark(#141416,#222227);--miniline:light-dark(#141416,#2f2f36);--fab:light-dark(#141416,#ffd60a);--fabink:light-dark(#fff,#141416);--read:light-dark(#141416,#e4e2dc);--done:light-dark(#6f6f77,#8a8a93);--hi:light-dark(#ffe45c,#5c4b00);--hiink:light-dark(#141416,#fff3c4);--bandink:light-dark(#141416,#ffd60a);--knob:light-dark(#141416,#ffd60a);--y:#ffd60a;--ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--rf:"Literata",Georgia,"Times New Roman",serif;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--ui);overflow-x:clip}
-button,.btn{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:44px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 var(--ui);overflow-x:clip;-webkit-font-smoothing:antialiased}
+button,.btn{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:12px;text-decoration:none}
 button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #0a84ff;outline-offset:2px}
-.pri{background:var(--btn);color:var(--btnink);padding:0 20px;font-weight:600}
-.sec{background:var(--card);padding:0 16px;font-weight:600}
+.pri{background:var(--fab);color:var(--fabink);padding:0 20px;font-weight:600;border-radius:14px}
+.sec{background:var(--fill);padding:0 16px;font-weight:600;border-radius:14px}
+.meta{color:var(--mute);font-size:13px}
 svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.bar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}.bar i{display:block;height:100%;background:var(--ink);border-radius:2px}
+@keyframes up{from{transform:translateY(36px);opacity:0}}@keyframes spin{to{transform:rotate(1turn)}}@keyframes pulse{50%{opacity:.35}}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.cv .ab{position:absolute;left:6px;bottom:6px;z-index:2;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.72);color:#fff}
+.cv .ab svg{width:12px;height:12px}
 </style>
 </head>
 <body>
 
 <!-- ===================== LIBRARY ===================== -->
 <style>
-#lib{min-height:100%}
-.band{background:var(--band);color:var(--bandink);padding:calc(28px + var(--st)) max(20px,var(--sr)) 28px max(20px,var(--sl))}
-.wrap{max-width:760px;margin:0 auto}
-.band h1{font:800 clamp(34px,9vw,48px)/1.05 var(--ui);letter-spacing:-.02em;margin:0}
-.band .sub{margin:8px 0 22px;font-size:17px;opacity:.85}
-.cont{display:grid;grid-template-columns:88px minmax(0,1fr);gap:16px;align-items:center;background:var(--bg);color:var(--ink);border-radius:20px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.12)}
-.cont img,.cov{width:88px;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.18);display:block}
-.cont h2{font:700 19px/1.2 var(--read);margin:0 0 4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.meta{color:var(--mute);font-size:14px}
-.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:8px 0 10px}
-.bar i{display:block;height:100%;background:var(--ink);border-radius:3px}
-.empty{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;justify-items:start}
-.empty svg{width:min(340px,84vw);height:auto}
-.sect{padding:24px max(20px,var(--sr)) 8px max(20px,var(--sl))}
-.sect h3{font:700 22px/1.2 var(--ui);margin:0 0 12px;display:flex;justify-content:space-between;align-items:center;gap:12px}
-.vcard{background:var(--card);border-radius:18px;padding:16px;display:grid;gap:10px}
-.vcard b{font-size:17px}
+#lib{min-height:100%;max-width:760px;margin:0 auto;padding:calc(20px + var(--st)) max(20px,var(--sr)) calc(20px + var(--sb)) max(20px,var(--sl));display:flex;flex-direction:column;gap:18px}
+.lh{display:flex;align-items:center;justify-content:space-between;padding-top:20px}
+.lh h1{margin:0;font-size:34px;line-height:1.1;font-weight:800;letter-spacing:-.02em}
+.fab{width:44px;height:44px;border-radius:22px;background:var(--fab);color:var(--fabink)}
+.pill{align-self:flex-start;background:var(--fill);border-radius:16px;padding:0 12px 0 10px;min-height:32px;font-size:13px;font-weight:500;color:light-dark(#3a3a40,#c8c8ce)}
+.pill i{width:8px;height:8px;border-radius:4px;background:#2fb36a}.pill i.w{background:var(--y);animation:pulse 1.2s ease-in-out infinite}.pill i.off{background:var(--mute)}
+.vdl{background:var(--fill);border-radius:20px;padding:16px;display:grid;gap:10px}.vdl b{font-size:17px}.vdl .bar i{background:var(--y)}
 .vrow{display:flex;gap:10px;flex-wrap:wrap}
-.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:22px 16px;padding-bottom:40px}
-.book{position:relative;text-align:left;display:block;min-height:0;padding:0;border-radius:10px}
-.book .cov{width:100%}
-.book .cov.blank{display:grid;place-items:center;padding:12px;font:600 15px/1.25 var(--read);text-align:center;color:var(--mute)}
-.book h4{font:600 15px/1.25 var(--ui);margin:8px 0 2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.book .bar{margin:6px 0 0;height:4px}
-.more{position:absolute;top:6px;right:6px;width:36px;min-height:36px;height:36px;border-radius:18px;background:rgba(20,20,22,.6);color:#fff}
-.more svg.i{width:18px;height:18px}
-.foot{color:var(--mute);font-size:14px;padding:8px max(20px,var(--sl)) calc(28px + var(--sb))}
-h3 .btn{font-size:16px}
-.imp{margin:-2px 0 20px}.imp .btn{font-size:16px;padding:0 16px}
-#file,#afile{position:absolute;opacity:0;width:1px;height:1px}
+.cont{background:var(--hero);border:1px solid var(--heroline);color:#fff;border-radius:24px;padding:16px;display:flex;align-items:stretch;justify-content:flex-start;gap:16px;text-align:left;width:100%}
+.cont .cv{width:92px;flex:none}
+.cont .tx{flex:1;display:flex;flex-direction:column;min-width:0}
+.cont small{font-size:12px;font-weight:600;color:var(--y)}
+.cont .h{font:600 18px/1.22 var(--rf);margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cont .m{font-size:13px;color:#a9a9b2;margin-top:4px}
+.cont .r{display:flex;align-items:center;gap:12px;margin-top:auto;padding-top:10px}
+.cont .bar{flex:1;background:#3a3a42}.cont .bar i{background:var(--y)}
+.go{width:48px;height:48px;border-radius:24px;background:var(--y);color:#141416;flex:none;display:flex;align-items:center;justify-content:center}
+.empty{display:grid;justify-items:center;gap:14px;padding:4px 0;text-align:center}.empty svg{width:min(320px,82vw);height:auto}
+.sech{display:flex;align-items:center;justify-content:space-between;margin-top:6px}
+.sech h2{margin:0;font-size:22px;font-weight:700;letter-spacing:-.01em}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px;background:var(--fill);border-radius:12px;padding:3px}
+.seg button{min-height:36px;border-radius:9px;font-size:14px;font-weight:500;color:var(--mute)}
+.seg button.sel{background:var(--seg);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:20px 14px}
+.bk{position:relative;display:flex;flex-direction:column;gap:6px}
+.bk .cvb{display:block;min-height:0;padding:0;border-radius:4px 8px 8px 4px}
+.bk h4{margin:2px 0 0;font-size:13px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bk .bar{height:3px}
+.more{position:absolute;top:4px;right:4px;width:32px;height:32px;min-height:32px;border-radius:16px;background:rgba(20,20,22,.55);color:#fff}.more svg.i{width:18px;height:18px}
+.cv{aspect-ratio:3/4;width:100%;border-radius:4px 8px 8px 4px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,.2);display:flex;flex-direction:column;justify-content:space-between;padding:10px 8px 8px 12px;color:#fff;position:relative;text-align:left}
+.cv::after{content:"";position:absolute;inset:0;box-shadow:inset 5px 0 0 rgba(0,0,0,.18);pointer-events:none}
+.cv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cv b{font:700 13px/1.15 var(--rf);display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.cv span{font-size:9px;font-weight:600;opacity:.85;display:flex;align-items:center;gap:4px}
+.cv.sample{color:#141416}
+.foot{margin:auto 0 0;padding-top:14px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center;font-size:12px;color:var(--mute)}
+#file,#afile{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 </style>
 <div id="lib">
-  <header class="band"><div class="wrap">
-    <h1>Kokoro Reader</h1>
-    <p class="sub">Your PDF books, read aloud by a natural voice that runs on this phone.</p>
-    <div id="hero"></div>
-  </div></header>
-  <section class="sect"><div class="wrap">
-    <h3>Voice</h3>
-    <div class="vcard" id="vcard"></div>
-  </div></section>
-  <section class="sect"><div class="wrap">
-    <h3>Library</h3>
-    <div class="vrow imp"><label class="btn pri" for="file"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Import PDF<input id="file" type="file" accept="application/pdf,.pdf"></label><label class="btn sec" for="afile"><svg class="i" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2M4 14h3v6H4zM17 14h3v6h-3z"/></svg>Import audiobook<input id="afile" type="file"></label></div>
-    <div class="shelf" id="shelf"></div>
-  </div></section>
-  <p class="foot wrap">Books, your place in them and the voice model are kept on this device only. Nothing is uploaded.<br>Voice: Kokoro-82M by hexgrad (Apache 2.0). Built with ONNX Runtime Web, PDF.js and eSpeak NG.</p>
+  <header class="lh"><h1>Library</h1><button class="fab" data-a="add" aria-label="Add a book"><svg class="i" viewBox="0 0 24 24" style="stroke-width:2.4"><path d="M12 5v14M5 12h14"/></svg></button></header>
+  <div id="vcard"></div>
+  <div id="hero"></div>
+  <div class="sech"><h2>Your books</h2><span class="meta" id="count"></span></div>
+  <div class="seg" role="tablist" aria-label="Filter books" id="filt"><button role="tab" data-a="filt" data-v="all">All</button><button role="tab" data-a="filt" data-v="pdf">PDF books</button><button role="tab" data-a="filt" data-v="audio">Audiobooks</button></div>
+  <div class="shelf" id="shelf"></div>
+  <p class="foot"><svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg><span id="foot">Everything stays on this iPhone</span></p>
+  <input id="file" type="file" accept="application/pdf,.pdf" tabindex="-1" aria-label="Choose a PDF book"><input id="afile" type="file" tabindex="-1" aria-label="Choose an audiobook">
 </div>
 
 <!-- ===================== READER ===================== -->
 <style>
-#rd{height:100%;display:flex;flex-direction:column}
-.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:4px;padding:calc(6px + var(--st)) max(8px,var(--sr)) 6px max(8px,var(--sl));background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
-.top .t{flex:1;font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;padding:0 4px}
-.top button{min-width:44px;padding:0 8px}
+#rd{height:100%;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.top{position:relative;z-index:5;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding:var(--st) max(6px,var(--sr)) 0 max(6px,var(--sl))}
+.tb{display:flex;align-items:center;gap:2px;height:52px;max-width:760px;margin:0 auto}.tb button{width:44px;flex:none}
+.tt{flex:1;text-align:center;min-width:0;line-height:1.25}
+.tt small{display:block;font-size:11px;font-weight:600;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tt b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tprog{height:3px;background:var(--track);margin:0 calc(-1 * max(6px,var(--sr))) 0 calc(-1 * max(6px,var(--sl)))}.tprog i,.mprog i{display:block;height:100%;width:0;background:var(--y);transition:width .3s}
 #scroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-#text{max-width:680px;margin:0 auto;padding:16px max(22px,var(--sr)) 200px max(22px,var(--sl));font:var(--fs,19px)/1.65 var(--read)}
+#text{max-width:680px;margin:0 auto;padding:18px max(24px,var(--sr)) 240px max(24px,var(--sl));font:var(--fs,19px)/1.68 var(--rf);color:var(--read)}
 .pg{content-visibility:auto;contain-intrinsic-size:auto 900px}
-.pn{font:600 13px/1 var(--ui);color:var(--mute);display:flex;align-items:center;gap:10px;margin:28px 0 14px}
-.pn::after{content:"";flex:1;height:1px;background:var(--line)}
-#text p{margin:0 0 1em}
-#text h2{font:700 1.3em/1.2 var(--read);margin:1.4em 0 .6em}
-.s{border-radius:4px;transition:background .2s;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:1px 0}
-.s.on{background:var(--hi)}
-.player{position:fixed;left:0;right:0;bottom:0;z-index:6;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-top:1px solid var(--line);padding:8px max(16px,var(--sr)) calc(10px + var(--sb)) max(16px,var(--sl))}
-.pin{max-width:680px;margin:0 auto}
-#seek{width:100%;accent-color:var(--ink);height:28px;margin:0}
-.lbl{display:flex;justify-content:space-between;gap:12px;color:var(--mute);font-size:13px;margin-top:-2px}
-.ctl{display:grid;grid-template-columns:1fr auto auto auto 1fr;align-items:center;gap:10px;margin-top:4px}
-.ctl .pill{background:var(--card);padding:0 14px;font-weight:600;font-size:15px;border-radius:22px;justify-self:start;max-width:100%}
-.ctl .pill:last-child{justify-self:end}
-.ctl .pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.skip{width:48px;height:48px}
-.skip svg.i{width:26px;height:26px}
-#play{width:68px;height:68px;border-radius:34px;background:var(--btn);color:var(--btnink)}
-#play svg{width:30px;height:30px;fill:currentColor;stroke:none}
-#play.wait svg{display:none}
-#play.wait::after{content:"";width:26px;height:26px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
-@keyframes spin{to{transform:rotate(1turn)}}
-#status{text-align:center;color:var(--mute);font-size:13px;min-height:18px;margin-top:2px}
-#follow{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(170px + var(--sb));z-index:6;background:var(--btn);color:var(--btnink);padding:0 18px;border-radius:22px;font-weight:600;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.pn{font:600 12px/1 var(--ui);color:var(--mute);display:flex;align-items:center;gap:10px;margin:26px 0 14px}.pn::after{content:"";flex:1;height:1px;background:var(--line)}
+#text p{margin:0 0 1em}#text h2{font:700 1.3em/1.2 var(--rf);margin:1.4em 0 .6em;color:var(--ink)}
+.s{border-radius:5px;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:2px 0;transition:background .2s,color .2s}
+.s.done{color:var(--done)}.s.on{background:var(--hi);color:var(--hiink);padding:2px 3px}
+.fade{position:absolute;left:0;right:0;bottom:0;height:190px;background:linear-gradient(color-mix(in srgb,var(--bg) 0%,transparent),var(--bg) 55%);pointer-events:none;z-index:4}
+.mini{position:absolute;left:max(12px,var(--sl));right:max(12px,var(--sr));bottom:calc(14px + var(--sb));z-index:6;max-width:656px;margin:0 auto;background:var(--mini);border:1px solid var(--miniline);color:#fff;border-radius:26px;padding:12px 12px 12px 16px;box-shadow:0 14px 36px rgba(0,0,0,.28)}
+.mrow{display:flex;align-items:center;gap:2px}
+.mi{flex:1;min-width:0;display:block;text-align:left;border-radius:10px}
+.mi b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mi small{display:block;font-size:12px;color:#a9a9b2;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk{width:44px;flex:none;color:#e6e6ea}.sk svg.i{width:24px;height:24px}
+.mprog{height:3px;border-radius:2px;background:#3a3a42;margin:10px 4px 0 0;overflow:hidden}
+.playbtn{width:52px;height:52px;border-radius:26px;background:var(--y);color:#141416;flex:none}
+.playbtn svg{width:22px;height:22px;fill:currentColor}
+.playbtn.wait svg{display:none}.playbtn.wait::after{content:"";width:22px;height:22px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+#follow{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(112px + var(--sb));z-index:6;background:var(--fab);color:var(--fabink);padding:0 18px;border-radius:22px;font-weight:600;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.2);white-space:nowrap}
 </style>
 <div id="rd" hidden>
   <div class="top">
-    <button data-a="back" aria-label="Library"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-    <div class="t" id="rtitle"></div>
-    <button data-a="toc" aria-label="Contents"><svg class="i" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
-    <button data-a="settings" aria-label="Reading settings"><svg class="i" viewBox="0 0 24 24"><path d="M3 19l5-13 5 13M4.8 14.5h6.4M15 19l3.2-8 3.2 8M16 16.8h4.4"/></svg></button>
+    <div class="tb">
+      <button data-a="back" aria-label="Back to library"><svg class="i" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="tt"><small id="rsub"></small><b id="rtitle"></b></div>
+      <button data-a="toc" aria-label="Contents and bookmarks"><svg class="i" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg></button>
+      <button data-a="settings" aria-label="Reading settings"><svg class="i" viewBox="0 0 24 24"><path d="M3 19l5-13 5 13M4.8 14.5h6.4M15 19l3.2-8 3.2 8M16 16.8h4.4"/></svg></button>
+    </div>
+    <div class="tprog"><i id="tprog"></i></div>
   </div>
   <div id="scroll"><article id="text"></article></div>
+  <div class="fade"></div>
   <button id="follow" data-a="follow" hidden>Back to reading position</button>
-  <div class="player"><div class="pin">
-    <input id="seek" type="range" min="0" max="0" value="0" aria-label="Position in book">
-    <div class="lbl"><span id="where"></span><span id="left"></span></div>
-    <div class="ctl">
-      <button class="pill" data-a="speed" aria-label="Reading speed"><span id="spdl">1.0×</span></button>
-      <button class="skip" data-a="prev" aria-label="Previous sentence"><svg class="i" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
-      <button id="play" data-a="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="pico" d="M7 4.5v15l12.5-7.5z"/></svg></button>
-      <button class="skip" data-a="next" aria-label="Next sentence"><svg class="i" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
-      <button class="pill" data-a="settings" aria-label="Voice"><span id="vl">Heart</span></button>
+  <div class="mini">
+    <div class="mrow">
+      <button class="mi" data-a="np" aria-label="Open the player"><b id="mtitle"></b><small id="msub"></small></button>
+      <button class="sk" data-a="prev" aria-label="Previous sentence"><svg class="i" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
+      <button class="playbtn" id="play" data-a="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="pico" d="M8 5.5v13l10.5-6.5z"/></svg></button>
+      <button class="sk" data-a="next" aria-label="Next sentence"><svg class="i" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
     </div>
-    <div id="status"></div>
-  </div></div>
+    <div class="mprog"><i id="mprog"></i></div>
+  </div>
 </div>
+
+<!-- ===================== NOW PLAYING ===================== -->
+<style>
+#np{position:fixed;inset:0;z-index:15;background:color-mix(in srgb,var(--npc,#3a3a46) 30%,#0c0c0e);color:#fff;overflow-y:auto;padding:var(--st) max(24px,var(--sr)) calc(18px + var(--sb)) max(24px,var(--sl));animation:up .28s ease-out}
+.npin{max-width:440px;min-height:100%;margin:0 auto;display:flex;flex-direction:column}
+.nph{display:flex;align-items:center;height:52px}.nph button{width:44px;flex:none}
+.nph span{flex:1;text-align:center;font-size:13px;font-weight:600;color:rgba(255,255,255,.72)}
+#npcover{align-self:center;width:min(196px,50vw);margin-top:12px}
+#npcover .cv{box-shadow:0 24px 50px rgba(0,0,0,.5);padding:20px 16px 16px 24px}#npcover .cv::after{box-shadow:inset 9px 0 0 rgba(0,0,0,.2)}
+#npcover .cv b{font-size:21px}#npcover .cv span{font-size:12px}
+.npt{text-align:center;margin-top:22px}
+.npt b{display:block;font-size:20px;font-weight:700;line-height:1.25}
+.npt small{display:block;font-size:14px;color:rgba(255,255,255,.66);margin-top:4px}
+.npsent{margin-top:18px;background:rgba(255,255,255,.08);border-radius:18px;padding:14px 16px}
+.npsent small{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--y);margin-bottom:6px}
+.npsent p{margin:0;font:16px/1.5 var(--rf);color:#f6eef0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#seek{width:100%;margin:20px 0 2px;accent-color:var(--y);height:28px}
+.npl{display:flex;justify-content:space-between;gap:12px;font-size:12px;font-weight:500;color:rgba(255,255,255,.66)}
+.npc{display:flex;align-items:center;justify-content:center;gap:28px;margin-top:12px}
+.npc .sk{width:56px;height:56px;color:#fff}.npc .sk svg.i{width:30px;height:30px}
+.npc .playbtn{width:76px;height:76px;border-radius:38px;box-shadow:0 10px 26px rgba(255,214,10,.22)}.npc .playbtn svg{width:30px;height:30px}
+.npg{margin-top:auto;padding-top:20px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.npg button{height:60px;border-radius:14px;background:rgba(255,255,255,.08);flex-direction:column;gap:2px;padding:0 4px}
+.npg b{font-size:15px;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.npg small{font-size:11px;color:rgba(255,255,255,.66);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.npg button.on{background:rgba(255,214,10,.16);color:var(--y)}.npg button.on small{color:var(--y)}
+</style>
+<div id="np" hidden role="dialog" aria-modal="true" aria-label="Player"><div class="npin">
+  <div class="nph"><button data-a="npclose" aria-label="Close the player"><svg class="i" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M6 9l6 6 6-6"/></svg></button><span>Now reading</span><button data-a="toc" aria-label="Contents and bookmarks"><svg class="i" viewBox="0 0 24 24" style="stroke-width:2.2"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg></button></div>
+  <div id="npcover"></div>
+  <div class="npt"><b id="nptitle"></b><small id="npsub"></small></div>
+  <div class="npsent"><small><svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px;stroke-width:2.4"><path d="M4 9.5h4l5-4v13l-5-4H4zM16.5 8.5a5 5 0 010 7"/></svg>Reading now</small><p id="npsent"></p></div>
+  <input id="seek" type="range" min="0" max="0" value="0" aria-label="Position in book">
+  <div class="npl"><span id="where"></span><span id="left"></span></div>
+  <div class="npc">
+    <button class="sk" data-a="prev" aria-label="Previous sentence"><svg class="i" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></button>
+    <button class="playbtn" data-a="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="pico" d="M8 5.5v13l10.5-6.5z"/></svg></button>
+    <button class="sk" data-a="next" aria-label="Next sentence"><svg class="i" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg></button>
+  </div>
+  <div class="npg">
+    <button data-a="speed" aria-label="Reading speed"><b id="spdl">1.0×</b><small>Speed</small></button>
+    <button data-a="settings" aria-label="Voice"><b id="vl">Heart</b><small>Voice</small></button>
+    <button data-a="sleep" id="slpb" aria-label="Sleep timer"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><path d="M20 14.5A8.5 8.5 0 119.5 4a7 7 0 0010.5 10.5z"/></svg><small id="slp">Sleep</small></button>
+    <button data-a="bmk" id="bmkb" aria-label="Bookmark this sentence"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><path d="M6 4h12v16l-6-4-6 4z"/></svg><small id="bmkl">Bookmark</small></button>
+  </div>
+</div></div>
 
 <!-- ===================== SHEETS, BUSY, TOAST ===================== -->
 <style>
-#veil{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20}
-#sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--bg);border-radius:22px 22px 0 0;max-height:88%;overflow-y:auto;padding:8px max(20px,var(--sr)) calc(24px + var(--sb)) max(20px,var(--sl));box-shadow:0 -10px 40px rgba(0,0,0,.25)}
-#sheet .grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 10px}
+#veil{position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:20}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--sheet);border-radius:26px 26px 0 0;max-height:90%;overflow-y:auto;padding:8px max(16px,var(--sr)) calc(24px + var(--sb)) max(16px,var(--sl));box-shadow:0 -10px 40px rgba(0,0,0,.25);animation:up .25s ease-out}
+#sheet .grab{width:40px;height:5px;border-radius:3px;background:light-dark(#d1d1d6,#3a3a40);margin:0 auto 6px}
 #sheet .in{max-width:640px;margin:0 auto}
-#sheet h2{font:700 22px/1.2 var(--ui);margin:6px 0 14px;display:flex;justify-content:space-between;align-items:center}
-#sheet h4{font:600 13px/1.3 var(--ui);color:var(--mute);margin:22px 0 8px}
-.list{display:grid;border-radius:14px;background:var(--card);overflow:hidden}
-.row{display:flex;align-items:center;gap:12px;min-height:50px;padding:6px 14px;border-bottom:1px solid var(--line);width:100%;text-align:left;border-radius:0;justify-content:flex-start}
+#sheet h2{font-size:22px;font-weight:700;margin:4px 4px 10px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+#sheet h2 button{min-height:36px;padding:0 16px;border-radius:18px;background:var(--cell);font-size:15px;font-weight:600}
+#sheet h4{font-size:13px;font-weight:600;color:var(--mute);margin:18px 4px 8px}
+#sheet p{margin:6px 4px 14px;line-height:1.5}
+.list{background:var(--cell);border-radius:16px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 14px;border-bottom:1px solid var(--line);width:100%;text-align:left;justify-content:flex-start;border-radius:0}
 .row:last-child{border-bottom:0}
-.row .grow{flex:1;display:grid}
-.row small{color:var(--mute);font-size:13px}
-.row.sel{font-weight:700}
-.row .ck{color:var(--ink);visibility:hidden}.row.sel .ck{visibility:visible}
-.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:12px;padding:3px;gap:3px}
-.seg button{min-height:40px;border-radius:9px;font-weight:600;font-size:15px}
-.seg button.sel{background:var(--bg);box-shadow:0 1px 4px rgba(0,0,0,.15)}
-.sw{appearance:none;-webkit-appearance:none;width:51px;height:31px;border-radius:16px;background:var(--line);position:relative;flex:none;margin:0;cursor:pointer;transition:background .2s}
+.grow{flex:1;display:grid;min-width:0}.grow>span{overflow:hidden;text-overflow:ellipsis}.grow small{color:var(--mute);font-size:13px}
+.row .ck{visibility:hidden;width:20px;height:20px}.row.sel .ck{visibility:visible}.row.sel .grow>span{font-weight:700}
+.vr{padding:2px 4px 2px 14px;gap:4px}.vr>button.row{border:0;padding:0;min-height:48px;flex:1}
+.gr{font-size:12px;font-weight:700;border-radius:8px;padding:3px 8px;background:var(--fill);color:light-dark(#3a3a40,#d6d6dc);flex:none}.gr.a{background:#ffe45c;color:#5c4b00}
+.sw{appearance:none;-webkit-appearance:none;width:51px;height:31px;border-radius:16px;background:light-dark(#e3e3e8,#3a3a40);position:relative;flex:none;margin:0;cursor:pointer;transition:background .2s}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
 .sw:checked{background:#34c759}.sw:checked::after{transform:translateX(20px)}
-.rng{display:flex;align-items:center;gap:12px}.rng input{flex:1;accent-color:var(--ink);height:32px}
-.rng b{min-width:52px;text-align:right}
-.note{color:var(--mute);font-size:14px;margin:8px 2px 0}
-.gp{display:flex;gap:10px}.gp input{flex:1;font:inherit;font-size:16px;padding:0 14px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-.toc{max-height:46vh;overflow-y:auto}
+.rng{display:flex;align-items:center;gap:8px;min-height:54px;padding:2px 14px 2px 6px;border-bottom:1px solid var(--line)}.rng:last-child{border-bottom:0}
+.rng input{flex:1;accent-color:var(--knob);height:32px;margin:0}.rng b{min-width:48px;text-align:right;font-size:15px}
+.rng button{width:40px;min-height:40px;flex:none;color:var(--mute)}
+.note{color:var(--mute);font-size:13px;margin:8px 4px 0}
+.gp{display:flex;gap:10px}.gp input{flex:1;font:inherit;font-size:16px;padding:0 14px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--cell);color:var(--ink)}
+.toc{max-height:44vh;overflow-y:auto}
+.sbtns{display:grid;gap:10px;margin-top:6px}
 #busy{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:24px}
-#busy .box{background:var(--bg);border-radius:20px;padding:22px;width:min(360px,100%)}
-#busy .bar{height:8px}
-#toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(14px + var(--st));z-index:40;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-size:15px;max-width:min(92vw,520px);box-shadow:0 8px 26px rgba(0,0,0,.25)}
+#busy .box{background:var(--sheet);border-radius:22px;padding:22px;width:min(360px,100%);display:grid;gap:10px}#busy .bar{height:6px}#busy .bar i{background:var(--y)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + var(--st));z-index:40;background:light-dark(#141416,#ececef);color:light-dark(#fff,#141416);padding:12px 18px;border-radius:14px;font-size:15px;max-width:min(92vw,520px);box-shadow:0 8px 26px rgba(0,0,0,.25)}
 </style>
 <div id="veil" hidden data-a="close"></div>
 <div id="sheet" hidden role="dialog" aria-modal="true"><div class="grab"></div><div class="in" id="sin"></div></div>
 <div id="busy" hidden><div class="box"><b id="btxt">Reading PDF</b><div class="bar"><i id="bbar" style="width:0"></i></div><div class="meta" id="bsub"></div></div></div>
-<div id="toast" hidden></div>
+<div id="toast" hidden role="status"></div>
 
 <script src="lib/pdf.min.js"></script>
 <script>
@@ -184,11 +233,14 @@ const LS = {
   del(k) { try { localStorage.removeItem(k); } catch {} },
 };
 const IC = {
-  play: 'M7 4.5v15l12.5-7.5z',
-  pause: 'M7 4.5h3.5v15H7zM13.5 4.5H17v15h-3.5z',
+  play: 'M8 5.5v13l10.5-6.5z',
+  pause: 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z',
   dots: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/></svg>',
   check: '<svg class="i ck" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   spk: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9.5h4l5-4v13l-5-4H4zM16.5 8.5a5 5 0 010 7"/></svg>',
+  playS: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
+  x: '<svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  hp: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 14v-2a8 8 0 0116 0v2M4 14h3v6H4zM17 14h3v6h-3z"/></svg>',
 };
 const median = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
 const pct = (a, p) => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(b.length * p))]; };
@@ -242,7 +294,7 @@ const SAMPLE = {
     { k: 'h', p: 0, x: 'Welcome to Kokoro Reader' },
     { k: 'p', p: 0, x: 'This short guide is a sample book, so you can hear the voice before importing anything. Press play below, or tap any sentence to start reading from there.' },
     { k: 'h', p: 0, x: 'Importing a book' },
-    { k: 'p', p: 0, x: 'Go back to the library and tap Import PDF. The reader pulls the text out of every page, removes running headers, footers and page numbers, joins words that were split across lines, and rebuilds the paragraphs. Footnotes and citation marks can be skipped as well.' },
+    { k: 'p', p: 0, x: 'Go back to the library, tap the + button and choose PDF book. Audiobooks made on your Mac are added the same way. The reader pulls the text out of every page, removes running headers, footers and page numbers, joins words that were split across lines, and rebuilds the paragraphs. Footnotes and citation marks can be skipped as well.' },
     { k: 'h', p: 0, x: 'Listening' },
     { k: 'p', p: 0, x: 'The Kokoro voice runs entirely on your phone. The first time, it downloads a voice model of about ninety megabytes, and after that it works without an internet connection. Change the voice or the reading speed with the Aa button at the top.' },
     { k: 'h', p: 0, x: 'Picking up where you left off' },
@@ -407,30 +459,46 @@ async function books() {
   return [...list, SAMPLE];
 }
 function progressOf(m) { const p = LS.get(posKey(m.id), null); return p && m.n ? Math.min(1, (p.i + 1) / m.n) : 0; }
+let filt = LS.get('kr.filt', 'all');
+// Books without a cover picture get a typographic cover in a colour picked from their title.
+const COVERS = ['#1f4e5f', '#7a2e3b', '#3b3f7a', '#6b4a1f', '#2d4a5f', '#5a2e6b', '#7a3e1f', '#26453f'];
+function coverColor(b) { if (b.sample) return '#ffd60a'; let h = 0; for (const ch of b.title || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0; return COVERS[h % COVERS.length]; }
+function coverHTML(b) {
+  const kind = b.sample ? 'Sample guide' : b.audio ? `${IC.hp}Audiobook` : `PDF · ${b.pages} pages`;
+  return `<span class="cv${b.sample ? ' sample' : ''}" style="background:${coverColor(b)}">${b.cover ? `<img alt="" src="${esc(b.cover)}">${b.audio ? `<i class="ab" title="Audiobook">${IC.hp}</i>` : ''}` : `<b>${esc(b.title)}</b><span>${kind}</span>`}</span>`;
+}
+function bookMeta(b, f) {
+  const p = LS.get(posKey(b.id), null), pc = f ? ` · ${Math.round(f * 100)}%` : '';
+  if (b.sample) return f ? `Welcome guide${pc}` : '2 min · Not started';
+  if (b.audio) return `${fmtLen(b.dur)}${pc}`;
+  return p ? `Page ${p.p + 1}${pc}` : `${b.pages} pages`;
+}
+const BOOK_ART = `<svg viewBox="0 0 360 190" aria-hidden="true"><defs><linearGradient id="kpl" x1="1" x2="0"><stop offset="0" stop-color="#d8d2c1"/><stop offset=".16" stop-color="#f3f0e6"/><stop offset="1" stop-color="#fff"/></linearGradient><linearGradient id="kpr" x1="0" x2="1"><stop offset="0" stop-color="#d8d2c1"/><stop offset=".16" stop-color="#f3f0e6"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><ellipse cx="170" cy="176" rx="150" ry="9" fill="#000" opacity=".14"/><path d="M170 54C135 31 70 29 16 41V163C70 153 135 155 170 174C205 155 270 153 324 163V41C270 29 205 31 170 54Z" fill="var(--bandink)"/><path d="M170 50C136 28 74 26 25 37V156C74 147 136 149 170 167Z" fill="#e6e1d3"/><path d="M170 50C204 28 266 26 315 37V156C266 147 204 149 170 167Z" fill="#e6e1d3"/><path d="M170 45C138 23 78 21 31 31V150C78 141 138 143 170 160Z" fill="url(#kpl)"/><path d="M170 45C202 23 262 21 309 31V150C262 141 202 143 170 160Z" fill="url(#kpr)"/><path d="M170 45V160" stroke="#cbc4b1" stroke-width="1.5"/><g fill="none" stroke="#cdc7b7" stroke-width="4" stroke-linecap="round"><path d="M52 58 Q104 51 152 63"/><path d="M52 72 Q104 65 152 77"/><path d="M52 86 Q104 79 152 91"/><path d="M52 100 Q104 93 152 105"/><path d="M52 114 Q104 107 152 119"/><path d="M188 63 Q236 51 288 58"/><path d="M188 77 Q236 65 288 72"/><path d="M188 105 Q236 93 288 100"/><path d="M188 119 Q236 107 288 114"/></g><path d="M188 91 Q236 79 288 86" fill="none" stroke="#ffd60a" stroke-width="13" stroke-linecap="round"/><path d="M188 91 Q236 79 288 86" fill="none" stroke="#141416" stroke-width="4" stroke-linecap="round"/><g fill="none" stroke="var(--bandink)" stroke-width="5.5" stroke-linecap="round"><path d="M334 82q9 14 0 28"/><path d="M346 72q17 24 0 48"/></g></svg>`;
 async function drawLibrary() {
   const list = await books();
   const last = list.find(b => b.id === LS.get('kr.last', '')) || null;
   const hero = $('#hero');
   if (last) {
     const p = LS.get(posKey(last.id), null), f = progressOf(last);
-    hero.innerHTML = `<div class="cont">${last.cover ? `<img alt="" src="${esc(last.cover)}">` : `<div class="cov blank"></div>`}
-      <div><h2>${esc(last.title)}</h2><div class="meta">${p ? `${last.audio ? 'Audiobook' : `Page ${p.p + 1} of ${last.pages}`} · ${Math.round(f * 100)}%` : 'Not started'}</div>
-      <div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>
-      <button class="pri" data-a="open" data-id="${esc(last.id)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="${IC.play}"/></svg>Resume</button></div></div>`;
+    const sub = last.audio ? (last.dur ? fmtTime(last.dur / 1000 * (1 - f)) : 'Audiobook') : last.sample ? 'Welcome guide' : p ? `Page ${p.p + 1} of ${last.pages}` : `${last.pages} pages`;
+    const lead = !p ? 'Start' : last.audio ? 'Continue listening' : 'Continue reading';
+    hero.innerHTML = `<button class="cont" data-a="open" data-id="${esc(last.id)}" aria-label="${esc(lead)}: ${esc(last.title)}">${coverHTML(last)}
+      <span class="tx"><small>${lead}</small><span class="h">${esc(last.title)}</span><span class="m">${esc(sub)}</span>
+      <span class="r"><span class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></span><span class="go"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="${IC.play}"/></svg></span></span></span></button>`;
   } else {
-    hero.innerHTML = `<div class="empty">
-      <svg viewBox="0 0 360 190" aria-hidden="true"><defs><linearGradient id="kpl" x1="1" x2="0"><stop offset="0" stop-color="#d8d2c1"/><stop offset=".16" stop-color="#f3f0e6"/><stop offset="1" stop-color="#fff"/></linearGradient><linearGradient id="kpr" x1="0" x2="1"><stop offset="0" stop-color="#d8d2c1"/><stop offset=".16" stop-color="#f3f0e6"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><ellipse cx="170" cy="176" rx="150" ry="9" fill="#000" opacity=".14"/><path d="M170 54C135 31 70 29 16 41V163C70 153 135 155 170 174C205 155 270 153 324 163V41C270 29 205 31 170 54Z" fill="var(--bandink)"/><path d="M170 50C136 28 74 26 25 37V156C74 147 136 149 170 167Z" fill="#e6e1d3"/><path d="M170 50C204 28 266 26 315 37V156C266 147 204 149 170 167Z" fill="#e6e1d3"/><path d="M170 45C138 23 78 21 31 31V150C78 141 138 143 170 160Z" fill="url(#kpl)"/><path d="M170 45C202 23 262 21 309 31V150C262 141 202 143 170 160Z" fill="url(#kpr)"/><path d="M170 45V160" stroke="#cbc4b1" stroke-width="1.5"/><g fill="none" stroke="#cdc7b7" stroke-width="4" stroke-linecap="round"><path d="M52 58 Q104 51 152 63"/><path d="M52 72 Q104 65 152 77"/><path d="M52 86 Q104 79 152 91"/><path d="M52 100 Q104 93 152 105"/><path d="M52 114 Q104 107 152 119"/><path d="M188 63 Q236 51 288 58"/><path d="M188 77 Q236 65 288 72"/><path d="M188 105 Q236 93 288 100"/><path d="M188 119 Q236 107 288 114"/></g><path d="M188 91 Q236 79 288 86" fill="none" stroke="#ffd60a" stroke-width="13" stroke-linecap="round"/><path d="M188 91 Q236 79 288 86" fill="none" stroke="#141416" stroke-width="4" stroke-linecap="round"/><g fill="none" stroke="var(--bandink)" stroke-width="5.5" stroke-linecap="round"><path d="M334 82q9 14 0 28"/><path d="M346 72q17 24 0 48"/></g></svg>
-      <button class="pri" data-a="open" data-id="sample">Listen to the welcome guide</button></div>`;
+    hero.innerHTML = `<div class="empty">${BOOK_ART}<button class="pri" data-a="open" data-id="sample">Listen to the welcome guide</button></div>`;
   }
-  $('#shelf').innerHTML = list.map(b => {
+  const shown = list.filter(b => filt === 'all' || (filt === 'audio' ? b.audio : !b.audio));
+  $('#count').textContent = `${list.length} book${list.length === 1 ? '' : 's'}`;
+  for (const t of document.querySelectorAll('#filt button')) { const on = t.dataset.v === filt; t.classList.toggle('sel', on); t.setAttribute('aria-selected', String(on)); }
+  $('#shelf').innerHTML = shown.length ? shown.map(b => {
     const f = progressOf(b);
-    return `<div class="book"><button class="book" data-a="open" data-id="${esc(b.id)}" aria-label="Open ${esc(b.title)}">
-      ${b.cover ? `<img class="cov" alt="" src="${esc(b.cover)}">` : `<div class="cov blank">${esc(b.title)}</div>`}</button>
-      <h4>${esc(b.title)}</h4><div class="meta">${b.sample ? 'Sample guide' : b.audio ? `Audiobook · ${fmtLen(b.dur)}` : `${b.pages} pages`}${f ? ` · ${Math.round(f * 100)}%` : ''}</div>
-      ${f ? `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ''}
-      ${b.sample ? '' : `<button class="more" data-a="more" data-id="${esc(b.id)}" aria-label="Options for ${esc(b.title)}">${IC.dots}</button>`}</div>`;
-  }).join('');
+    return `<div class="bk"><button class="cvb" data-a="open" data-id="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${coverHTML(b)}</button>
+      ${b.sample ? '' : `<button class="more" data-a="more" data-id="${esc(b.id)}" aria-label="Options for ${esc(b.title)}">${IC.dots}</button>`}
+      <h4>${esc(b.title)}</h4>${f ? `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ''}<div class="meta">${esc(bookMeta(b, f))}</div></div>`;
+  }).join('') : `<p class="meta" style="grid-column:1/-1;margin:4px 0">${filt === 'audio' ? 'No audiobooks yet. Tap + to import one made on your Mac.' : 'No PDF books yet. Tap + to import one.'}</p>`;
   drawVoiceCard();
+  try { const e = await navigator.storage.estimate(); if (e && e.usage) $('#foot').textContent = `Everything stays on this iPhone · ${Math.max(1, Math.round(e.usage / 1e6))} MB used`; } catch {}
 }
 
 /* ---------- voice engine (Kokoro in workers) ---------- */
@@ -451,14 +519,16 @@ async function unwrapBlob(b) { const [s, e] = payload(new Uint8Array(await b.sli
 function drawVoiceCard() {
   const c = $('#vcard'); if (!c) return;
   const mb = n => (n / 1e6).toFixed(0);
-  if (eng.state === 'ready') c.innerHTML = `<b>Kokoro voice is ready</b><div class="meta">Reading with ${esc(vname(set.voice))}. Works offline.${eng.rtf ? ' ' + speedNote() : ''}</div><div class="vrow"><button class="sec" data-a="settings">Change voice</button></div>`;
-  else if (eng.state === 'downloading') c.innerHTML = `<b>Downloading the Kokoro voice</b><div class="bar"><i style="width:${Math.min(100, eng.got / MODEL.bytes * 100).toFixed(1)}%"></i></div><div class="meta">${mb(eng.got)} of ${mb(MODEL.bytes)} MB. Keep this screen open.</div>`;
-  else if (eng.state === 'loading') c.innerHTML = `<b>Starting the Kokoro voice…</b><div class="meta">Loading the model into memory. This takes a few seconds.</div>`;
-  else c.innerHTML = `<b>Get the Kokoro voice</b><div class="meta">${eng.err ? esc(eng.err) + ' ' : ''}A one-time download of 92 MB. After that, books are read aloud fully on this phone, even in airplane mode. Use Wi-Fi if you can.</div>
-    <div class="vrow"><button class="pri" data-a="dl"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}</div>`;
+  if (eng.state === 'ready') c.innerHTML = `<button class="pill" data-a="settings"><i></i>Kokoro voice ready, works offline</button>`;
+  else if (eng.state === 'loading') c.innerHTML = `<div class="pill" role="status"><i class="w"></i>Starting the Kokoro voice…</div>`;
+  else if (eng.state === 'downloading') c.innerHTML = `<div class="vdl" role="status"><b>Downloading the Kokoro voice</b><div class="bar"><i style="width:${Math.min(100, eng.got / MODEL.bytes * 100).toFixed(1)}%"></i></div><span class="meta">${mb(eng.got)} of ${mb(MODEL.bytes)} MB. Keep this screen open.</span></div>`;
+  else if (set.engine === 'system' && !eng.err) c.innerHTML = `<button class="pill" data-a="askv"><i class="off"></i>Reading with the iPhone voice · Get Kokoro</button>`;
+  else c.innerHTML = `<div class="vdl"><b>Get the Kokoro voice</b><span class="meta">${eng.err ? esc(eng.err) + ' ' : ''}A one-time download of 92 MB. After that, books are read aloud fully on this phone, even in airplane mode. Use Wi-Fi if you can.</span>
+    <div class="vrow"><button class="pri" data-a="dl"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}</div></div>`;
 }
 function speedNote() { const x = eng.rtf.toFixed(1); return eng.rtf >= 1.1 ? `This phone makes speech ${x}× faster than it is spoken, so playback is smooth.` : `This phone makes speech at ${x}× real time, so there may be short pauses between sentences.`; }
-function engStatus(msg) { const s = $('#status'); if (s) s.textContent = msg || ''; }
+let statusMsg = '';
+function engStatus(msg) { statusMsg = msg || ''; drawMini(); }
 
 async function fetchModel() {
   const blobs = [];
@@ -603,9 +673,8 @@ function sysSpeak() {
 
 /* ---------- transport ---------- */
 function setPlayIcon() {
-  $('#pico').setAttribute('d', playing ? IC.pause : IC.play);
-  $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
-  $('#play').classList.toggle('wait', playing && waiting);
+  for (const p of document.querySelectorAll('.pico')) p.setAttribute('d', playing ? IC.pause : IC.play);
+  for (const b of document.querySelectorAll('.playbtn')) { b.setAttribute('aria-label', playing ? 'Pause' : 'Play'); b.classList.toggle('wait', playing && waiting); }
   try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {}
 }
 function play() {
@@ -628,6 +697,7 @@ function stop() {
 }
 function startClip() {
   clearTimeout(gapT);
+  if (checkSleep()) { mark(cur); return; }
   mark(cur); savePos();
   if (!playing) return setPlayIcon();
   if (set.engine === 'system') { waiting = false; setPlayIcon(); return sysSpeak(); }
@@ -673,7 +743,7 @@ function audSync() {
   const ms = au.currentTime * 1000 + 40;
   let lo = 0, hi = S.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (S[m].a <= ms) lo = m; else hi = m - 1; }
-  if (lo !== cur) { cur = lo; mark(cur); savePos(); } else drawPos();
+  if (lo !== cur) { cur = lo; mark(cur); savePos(); checkSleep(); } else drawPos();
 }
 au.addEventListener('timeupdate', audSync);
 au.addEventListener('pause', () => { if (book && book.audio && playing) { playing = false; setPlayIcon(); savePos(); } });
@@ -715,7 +785,7 @@ async function importAudio(file) {
     const head = new Uint8Array(await file.slice(4, 8).arrayBuffer());
     if (String.fromCharCode(...head) !== 'ftyp') {
       $('#busy').hidden = true;
-      return sheet(`<h2>Not an audiobook file</h2><p>Pick the .m4b file made by pdf2audiobook on your Mac. To add a PDF, use Import PDF.</p><button class="pri" data-a="close">OK</button>`);
+      return sheet(`<h2>Not an audiobook file</h2><p>Pick the .m4b file made by pdf2audiobook on your Mac. To add a PDF, tap + and choose PDF book.</p><button class="pri" data-a="close">OK</button>`);
     }
     const m = await readM4b(file);
     let sync = null;
@@ -747,9 +817,10 @@ async function importAudio(file) {
     sheet(`<h2>Could not open this audiobook</h2><p>${esc((e && e.message) || 'The file may be damaged.')}</p><button class="pri" data-a="close">OK</button>`);
   }
 }
-$('#afile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); });
+$('#afile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; closeSheet(); if (f) importAudio(f); });
 function jump(i, keepPlaying = playing) {
   cur = Math.max(0, Math.min(S.length - 1, i));
+  if (SLEEP.mode === 2) SLEEP.chap = S[cur].h;
   if (book.audio) { seekTo(S[cur].a); follow = true; $('#follow').hidden = true; mark(cur); savePos(); if (keepPlaying && !playing) audPlay(); return; }
   try { au.pause(); } catch {}
   try { if (set.engine === 'system') speechSynthesis.cancel(); } catch {}
@@ -770,7 +841,7 @@ function setMedia() {
 }
 
 /* ---------- reader ---------- */
-let markEl = null;
+let markEl = null, spans = [], doneTo = 0, heads = [], seeking = false;
 // Keep the sentence being read in the upper part of the screen (about a fifth of the way down).
 const READ_LINE = 0.2;
 function toReading(el, smooth) {
@@ -778,19 +849,36 @@ function toReading(el, smooth) {
   const top = Math.max(0, sc.scrollTop + (r.top - box.top) - sc.clientHeight * READ_LINE);
   sc.scrollTo({ top, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
 }
+// Sentences already read turn a little lighter, so the eye finds the highlighted one at once.
+function setDone(i) {
+  if (i > doneTo) for (let k = doneTo; k < i; k++) spans[k] && spans[k].classList.add('done');
+  else for (let k = i; k < doneTo; k++) spans[k] && spans[k].classList.remove('done');
+  doneTo = i;
+}
 function mark(i, smooth = true) {
   if (markEl) markEl.classList.remove('on');
-  markEl = document.querySelector(`.s[data-i="${i}"]`);
+  markEl = spans[i] || null;
+  setDone(i);
   if (markEl) { markEl.classList.add('on'); if (follow) toReading(markEl, smooth); }
   drawPos();
 }
+const chapterOf = i => (S[i] && S[i].h >= 0 ? heads[S[i].h] : '');
+const whereText = i => (book.sample ? 'Welcome guide' : `Page ${S[i].p + 1} of ${book.pages}`);
+function timeLeft() { return book.audio ? Math.max(0, book.dur / 1000 - (au.currentTime || S[cur].a / 1000)) / set.speed : restLeft[cur] / (14.5 * set.speed); }
 let restLeft = [];
 function drawPos() {
-  if (!S.length) return;
-  const s = $('#seek'); s.max = S.length - 1; s.value = cur;
-  $('#where').textContent = book.sample ? 'Welcome guide' : `Page ${S[cur].p + 1} of ${book.pages} · ${Math.round((cur + 1) / S.length * 100)}%`;
-  $('#left').textContent = fmtTime(book.audio ? Math.max(0, book.dur / 1000 - (au.currentTime || S[cur].a / 1000)) / set.speed : restLeft[cur] / (14.5 * set.speed));
+  if (!book || !S.length) return;
+  const f = (cur + 1) / S.length, pct = (f * 100).toFixed(1) + '%', ch = chapterOf(cur);
+  $('#rsub').textContent = (ch && !book.sample ? ch + ' · ' : '') + whereText(cur);
+  $('#tprog').style.width = pct; $('#mprog').style.width = pct;
+  $('#mtitle').textContent = ch || book.title;
+  drawMini();
+  const s = $('#seek'); s.max = S.length - 1; if (!seeking) s.value = cur;
+  if (!seeking) $('#where').textContent = `${whereText(cur)} · ${Math.round(f * 100)}%`;
+  $('#left').textContent = fmtTime(timeLeft());
+  if (!$('#np').hidden) drawNP();
 }
+function drawMini() { if (!book || !S.length) return; $('#msub').textContent = statusMsg || `${$('#vl').textContent} · ${fmtTime(timeLeft())}`; }
 function savePos() {
   if (!book || !S.length) return;
   LS.set(posKey(book.id), { i: cur, p: S[cur].p, snip: S[cur].t.slice(0, 60), t: Date.now() });
@@ -800,17 +888,16 @@ function build() {
   if (book.audio) { blocks = null; rep = null; }
   else if (book.sample) { blocks = book.blocks; rep = null; }
   else { const r = clean(book.raw, set); blocks = r.blocks; rep = r.rep; }
-  B = []; S = [];
-  if (book.audio) for (const [k, p, ss] of book.raw) {
+  B = []; S = []; heads = [];
+  let h = -1;
+  const addBlock = (k, p, texts, times) => {
+    if (k === 'h') { heads.push(texts.join(' ')); h = heads.length - 1; }
     const bi = B.length, ids = [];
-    for (const [t, a] of ss) { ids.push(S.length); S.push({ t, b: bi, p: p - 1, a }); }
-    if (ids.length) B.push({ k, p: p - 1, s: ids });
-  }
-  else for (const b of blocks) {
-    const bi = B.length, ss = [];
-    for (const t of split(b.x)) { ss.push(S.length); S.push({ t, b: bi, p: b.p }); }
-    if (ss.length) B.push({ k: b.k, p: b.p, s: ss });
-  }
+    texts.forEach((t, j) => { ids.push(S.length); S.push({ t, b: bi, p, h, a: times ? times[j] : 0 }); });
+    if (ids.length) B.push({ k, p, s: ids });
+  };
+  if (book.audio) for (const [k, p, ss] of book.raw) addBlock(k, p - 1, ss.map(x => x[0]), ss.map(x => x[1]));
+  else for (const b of blocks) addBlock(b.k, b.p, split(b.x));
   restLeft = new Array(S.length); let acc = 0;
   for (let i = S.length - 1; i >= 0; i--) { acc += S[i].t.length; restLeft[i] = acc; }
   let html = '', lastP = -1;
@@ -820,6 +907,7 @@ function build() {
     html += `<${tag}>` + b.s.map(i => `<span class="s" data-i="${i}">${esc(S[i].t)}</span>`).join(' ') + `</${tag}>`;
   }
   $('#text').innerHTML = html + (lastP >= 0 ? '</section>' : '');
+  spans = Array.from($('#text').querySelectorAll('.s')); doneTo = 0; markEl = null;
   if (book.sample) SAMPLE.n = S.length;
   if (book.id !== 'sample' && !book.n) { book.n = S.length; iget('meta', book.id).then(m => { if (m) { m.n = S.length; iput('meta', book.id, m); } }); }
 }
@@ -832,7 +920,7 @@ function restorePos() {
   }
 }
 async function openBook(id) {
-  stop(); resetAudio(); audDrop();
+  stop(); resetAudio(); audDrop(); closeSheet(); closeNP(); SLEEP.mode = 0;
   let m = id === 'sample' ? SAMPLE : await iget('meta', id);
   if (!m) { LS.del('kr.last'); return showLib(); }
   book = Object.assign({}, m);
@@ -853,50 +941,137 @@ async function openBook(id) {
   setMedia(); pump();
 }
 function showLib() {
-  stop(); audDrop(); book = null; S = []; B = [];
+  stop(); audDrop(); closeNP(); book = null; S = []; B = []; rep = null; SLEEP.mode = 0;
   LS.set('kr.view', 'lib');
   $('#rd').hidden = true; $('#lib').hidden = false;
   drawLibrary();
 }
-function drawLabels() { $('#spdl').textContent = set.speed.toFixed(set.speed * 100 % 10 ? 2 : 1) + '×'; $('#vl').textContent = book && book.audio ? vname(book.voice || '') : set.engine === 'kokoro' ? vname(set.voice) : 'iPhone voice'; }
+function drawLabels() {
+  $('#spdl').textContent = set.speed.toFixed(set.speed * 100 % 10 ? 2 : 1) + '×';
+  $('#vl').textContent = book && book.audio ? (vname(book.voice || '') || 'Audio').replace(/^Fish S2 Pro.*$/, 'Fish') : set.engine === 'kokoro' ? vname(set.voice) : 'iPhone';
+  drawMini();
+}
+
+/* ---------- now playing ---------- */
+// The player's background takes a deep shade of the book's cover colour.
+function avgColor(src) {
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => { try { const c = document.createElement('canvas'); c.width = c.height = 8; const g = c.getContext('2d'); g.drawImage(im, 0, 0, 8, 8); const d = g.getImageData(0, 0, 8, 8).data; let r = 0, gg = 0, b = 0; for (let k = 0; k < d.length; k += 4) { r += d[k]; gg += d[k + 1]; b += d[k + 2]; } const n = d.length / 4; res(`rgb(${r / n | 0},${gg / n | 0},${b / n | 0})`); } catch { res(''); } };
+    im.onerror = () => res(''); im.src = src;
+  });
+}
+async function openNP() {
+  if (!book || !S.length) return;
+  $('#npcover').innerHTML = coverHTML(book);
+  $('#np').style.setProperty('--npc', book.cover ? (book.npc || '#3a3a46') : coverColor(book));
+  $('#np').hidden = false; drawPos(); drawNP();
+  if (book.cover && !book.npc) { const c = await avgColor(book.cover); if (c && book) { book.npc = c; $('#np').style.setProperty('--npc', c); } }
+}
+function closeNP() { $('#np').hidden = true; }
+function drawNP() {
+  if (!book || !S.length) return;
+  const ch = chapterOf(cur);
+  $('#nptitle').textContent = ch || book.title;
+  $('#npsub').textContent = book.sample ? 'Welcome guide' : `${ch ? book.title + ' · ' : ''}${whereText(cur)}`;
+  $('#npsent').textContent = S[cur].t;
+  const bm = bookmarks().some(b => bmIndex(b) === cur);
+  $('#bmkb').classList.toggle('on', bm); $('#bmkl').textContent = bm ? 'Saved' : 'Bookmark';
+  $('#bmkb').setAttribute('aria-label', bm ? 'Remove the bookmark on this sentence' : 'Bookmark this sentence');
+  drawSleep();
+}
+
+/* ---------- bookmarks ---------- */
+const bmKey = id => 'kr.bm.' + id;
+function bookmarks() { return book ? LS.get(bmKey(book.id), []) : []; }
+function bmIndex(b) { if (S[b.i] && S[b.i].t.startsWith(b.snip)) return b.i; const k = S.findIndex(s => s.t.startsWith(b.snip)); return k >= 0 ? k : Math.min(b.i, S.length - 1); }
+function toggleBookmark() {
+  if (!book || !S.length) return;
+  const list = bookmarks(), k = list.findIndex(b => bmIndex(b) === cur);
+  if (k >= 0) { list.splice(k, 1); toast('Bookmark removed.'); }
+  else { list.push({ i: cur, p: S[cur].p, snip: S[cur].t.slice(0, 60), t: Date.now() }); list.sort((a, b) => a.i - b.i); toast('Bookmarked. Find it in Contents.'); }
+  LS.set(bmKey(book.id), list); drawNP();
+}
+
+/* ---------- sleep timer ---------- */
+const SLEEP = { mode: 0, until: 0, chap: -1 }; // mode 0 off, 1 after some minutes, 2 at the end of the chapter
+function checkSleep() {
+  if (!SLEEP.mode || !playing || !S[cur]) return false;
+  if ((SLEEP.mode === 1 && Date.now() >= SLEEP.until) || (SLEEP.mode === 2 && S[cur].h !== SLEEP.chap)) {
+    SLEEP.mode = 0; stop(); savePos(); drawSleep(); toast('Sleep timer: playback paused.'); return true;
+  }
+  return false;
+}
+function drawSleep() {
+  const on = SLEEP.mode !== 0;
+  $('#slpb').classList.toggle('on', on);
+  $('#slp').textContent = SLEEP.mode === 1 ? `${Math.max(1, Math.ceil((SLEEP.until - Date.now()) / 60000))} min` : SLEEP.mode === 2 ? 'Chapter end' : 'Sleep';
+}
 
 /* ---------- sheets ---------- */
 function sheet(html) { $('#sin').innerHTML = html; $('#sheet').hidden = false; $('#veil').hidden = false; $('#sheet').scrollTop = 0; }
 function closeSheet() { $('#sheet').hidden = true; $('#veil').hidden = true; }
+const DONE = '<button data-a="close">Done</button>';
 function askVoice() {
-  sheet(`<h2>Download the Kokoro voice?</h2><p>The natural voice is a one-time 92 MB download. After that it reads every book on this phone, even offline.</p>
-    <div class="vrow" style="display:grid;gap:10px"><button class="pri" data-a="dl">Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}<button class="sec" data-a="close">Not now</button></div>`);
+  sheet(`<h2>Get the Kokoro voice</h2><p>The natural voice is a one-time 92 MB download. After that it reads every book on this phone, even offline.</p>
+    <div class="sbtns"><button class="pri" data-a="dl">Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}<button class="sec" data-a="close">Not now</button></div>`);
+}
+function addSheet() {
+  sheet(`<h2>Add a book <button data-a="close">Cancel</button></h2><div class="list">
+    <label class="row btn" for="file"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 13h6M9 17h6"/></svg><span class="grow"><span>PDF book</span><small>Read aloud with the Kokoro voice</small></span></label>
+    <label class="row btn" for="afile"><svg class="i" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2M4 14h3v6H4zM17 14h3v6h-3z"/></svg><span class="grow"><span>Audiobook (.m4b)</span><small>Made on your Mac, with read-along text</small></span></label></div>`);
+}
+// Quality grades from the Kokoro voice list (only the voices it grades C or better are marked).
+const GRADES = { af_heart: 'A', af_bella: 'A−', af_nicole: 'B−', bf_emma: 'B−', am_fenrir: 'C+', am_michael: 'C+', am_puck: 'C+', bm_fable: 'C', bm_george: 'C' };
+let allVoices = false;
+function voiceRow(v) {
+  const g = GRADES[v[0]];
+  return `<div class="row vr ${v[0] === set.voice ? 'sel' : ''}"><button class="row" data-a="vsel" data-v="${v[0]}">${IC.check}<span class="grow"><span>${v[1]}</span><small>${v[2]}</small></span>${g ? `<span class="gr${g === 'A' ? ' a' : ''}">${g}</span>` : ''}</button><button data-a="vprev" data-v="${v[0]}" aria-label="Preview ${v[1]}" style="width:44px;flex:none">${IC.playS}</button></div>`;
 }
 function settingsSheet() {
-  const engSeg = `<div class="seg"><button class="${set.engine === 'kokoro' ? 'sel' : ''}" data-a="eng" data-v="kokoro">Kokoro</button><button class="${set.engine === 'system' ? 'sel' : ''}" data-a="eng" data-v="system">iPhone voice</button></div>`;
-  let voices;
-  if (set.engine === 'kokoro') {
-    voices = (eng.state === 'ready' ? '' : `<p class="note">${eng.state === 'none' ? 'Download the voice to hear previews.' : 'The voice is getting ready…'}</p>`) +
-      `<div class="list">` + VOICES.map(v => `<div class="row ${v[0] === set.voice ? 'sel' : ''}" style="padding-right:4px"><button class="row" style="border:0;padding:0;flex:1;min-height:44px" data-a="vsel" data-v="${v[0]}">${IC.check}<span class="grow"><span>${v[1]}</span><small>${v[2]}</small></span></button><button data-a="vprev" data-v="${v[0]}" aria-label="Preview ${v[1]}" style="width:44px">${IC.spk}</button></div>`).join('') + `</div>`;
+  const aud = book && book.audio;
+  let voices = '';
+  if (aud) voices = `<p class="note" style="margin-top:0">This audiobook was made on your Mac with the ${esc(vname(book.voice || ''))} voice. Speed and text size still work here.</p>`;
+  else if (set.engine === 'kokoro') {
+    const pick = allVoices ? VOICES : VOICES.filter(v => GRADES[v[0]] || v[0] === set.voice);
+    voices = (eng.state === 'ready' ? '' : `<p class="note" style="margin:0 4px 10px">${eng.state === 'none' ? 'Download the voice to hear previews.' : 'The voice is getting ready…'}</p>`) +
+      `<div class="list">${pick.map(voiceRow).join('')}<button class="row" data-a="allv" style="justify-content:space-between;padding-left:48px"><span style="font-weight:600">${allVoices ? 'Show the best voices only' : `All ${VOICES.length} voices`}</span><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--mute);transform:rotate(${allVoices ? -90 : 0}deg)"><path d="M9 5l7 7-7 7"/></svg></button></div>`;
   } else {
     loadSys();
-    voices = sys.voices.length ? `<div class="list">` + sys.voices.map(v => `<button class="row ${v.voiceURI === set.sys ? 'sel' : ''}" data-a="ssel" data-v="${esc(v.voiceURI)}">${IC.check}<span class="grow"><span>${esc(v.name)}</span><small>${esc(v.lang)}</small></span></button>`).join('') + `</div><p class="note">Tip: in iPhone Settings, Accessibility, Spoken Content, Voices, you can download enhanced voices.</p>` : `<p class="note">No built-in English voices were found in this browser.</p>`;
+    voices = sys.voices.length ? `<div class="list">${sys.voices.map(v => `<button class="row ${v.voiceURI === set.sys ? 'sel' : ''}" data-a="ssel" data-v="${esc(v.voiceURI)}">${IC.check}<span class="grow"><span>${esc(v.name)}</span><small>${esc(v.lang)}</small></span></button>`).join('')}</div><p class="note">Tip: in iPhone Settings, Accessibility, Spoken Content, Voices, you can download enhanced voices.</p>` : `<p class="note">No built-in English voices were found in this browser.</p>`;
   }
   const tog = (id, label, sub) => `<label class="row" for="${id}"><span class="grow"><span>${label}</span><small>${sub}</small></span><input class="sw" type="checkbox" id="${id}" ${set[id.slice(4)] ? 'checked' : ''}></label>`;
-  const aud = book && book.audio;
-  sheet(`<h2>Reading <button class="sec" data-a="close">Done</button></h2>
-    ${aud ? `<h4>Voice</h4><p class="note">This audiobook was made on your Mac with the ${esc(vname(book.voice || ''))} voice. Speed and text size still work here.</p>` : `<h4>Voice</h4>${engSeg}<div style="height:10px"></div>${voices}`}
-    <h4>Speed</h4><div class="rng"><input id="spd" type="range" min="0.6" max="2" step="0.05" value="${set.speed}" aria-label="Reading speed"><b id="spdv">${set.speed.toFixed(2)}×</b></div>
-    <h4>Text size</h4><div class="rng"><button class="sec" data-a="fs" data-v="-1" aria-label="Smaller text">A−</button><input id="fsr" type="range" min="15" max="28" step="1" value="${set.fs}" aria-label="Text size"><button class="sec" data-a="fs" data-v="1" aria-label="Larger text">A+</button></div>
+  const cnt = (n, unit) => (rep ? (n ? `${n} ${unit} hidden in this book` : 'None found in this book') : '');
+  sheet(`<h2>Reading ${DONE}</h2>
+    <h4 style="margin-top:6px">Voice</h4>
+    ${aud ? '' : `<div class="seg" style="margin-bottom:10px"><button class="${set.engine === 'kokoro' ? 'sel' : ''}" data-a="eng" data-v="kokoro">Kokoro</button><button class="${set.engine === 'system' ? 'sel' : ''}" data-a="eng" data-v="system">iPhone voice</button></div>`}
+    ${voices}
+    <h4>Speed and text</h4><div class="list">
+      <div class="rng"><button data-a="spdstep" data-v="-0.05" aria-label="Slower"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 3v2"/></svg></button><input id="spd" type="range" min="0.6" max="2" step="0.05" value="${set.speed}" aria-label="Reading speed"><b id="spdv">${set.speed.toFixed(2)}×</b></div>
+      <div class="rng"><button data-a="fs" data-v="-1" aria-label="Smaller text" style="font:14px var(--rf)">A</button><input id="fsr" type="range" min="15" max="28" step="1" value="${set.fs}" aria-label="Text size"><button data-a="fs" data-v="1" aria-label="Larger text" style="font:22px var(--rf);width:48px">A</button></div></div>
     ${aud ? '' : `<h4>PDF clean-up</h4><div class="list">
-      ${tog('opt-hf', 'Skip running headers and footers', 'Book and chapter titles repeated on every page')}
-      ${tog('opt-pn', 'Skip page numbers', 'Numbers at the top or bottom of pages')}
-      ${tog('opt-fn', 'Skip footnotes', 'Small notes at the bottom of a page, and their markers')}
+      ${tog('opt-hf', 'Skip headers and footers', cnt(rep && rep.hf, 'lines') || 'Book and chapter titles repeated on every page')}
+      ${tog('opt-pn', 'Skip page numbers', cnt(rep && rep.pn, 'page numbers') || 'Numbers at the top or bottom of pages')}
+      ${tog('opt-fn', 'Skip footnotes', cnt(rep && rep.fn, 'lines') || 'Small notes at the bottom of a page, and their markers')}
       ${tog('opt-cite', 'Skip citation marks', 'Reference numbers such as [12] or [3, 4]')}</div>
-      ${rep ? `<p class="note">In this book: ${rep.hf} header and footer lines, ${rep.pn} page numbers and ${rep.fn} footnote lines are hidden and not read.</p>` : ''}
     <h4>Performance</h4><div class="seg"><button class="${set.threads === 1 ? 'sel' : ''}" data-a="thr" data-v="1">1 engine</button><button class="${set.threads === 2 ? 'sel' : ''}" data-a="thr" data-v="2">2 engines</button></div>
-    <p class="note">Two engines prepare speech about twice as fast but use more memory. Choose one engine on older iPhones.${eng.rtf ? ' ' + speedNote() : ''}</p>`}`);
+    <p class="note">Two engines prepare speech about twice as fast but use more memory. Choose one engine on older iPhones.${eng.rtf ? ' ' + speedNote() : ''}</p>`}
+    <h4>About</h4><p class="note" style="margin-top:0">Voice: Kokoro-82M by hexgrad (Apache 2.0). Built with ONNX Runtime Web, PDF.js and eSpeak NG. Books, your place in them and the voice stay on this device.</p>`);
 }
 function tocSheet() {
-  const heads = B.map((b, k) => [b, k]).filter(([b]) => b.k === 'h' && S[b.s[0]].t.length < 90);
-  sheet(`<h2>Contents <button class="sec" data-a="close">Done</button></h2>
-    ${book.sample ? '' : `<h4>Go to page</h4><form class="gp" id="gpf"><input id="gpi" type="number" inputmode="numeric" min="1" max="${book.pages}" placeholder="1 to ${book.pages}" aria-label="Page number"><button class="pri" type="submit">Go</button></form>`}
-    <h4>Sections</h4>${heads.length ? `<div class="list toc">${heads.map(([b]) => `<button class="row" data-a="jump" data-i="${b.s[0]}"><span class="grow"><span>${esc(b.s.map(i => S[i].t).join(' '))}</span><small>${book.sample ? '' : 'Page ' + (b.p + 1)}</small></span></button>`).join('')}</div>` : '<p class="note">No section headings were found in this PDF. Use Go to page instead.</p>'}`);
+  const hs = B.filter(b => b.k === 'h' && S[b.s[0]].t.length < 120);
+  const here = S[cur] ? S[cur].h : -1;
+  const bms = bookmarks();
+  sheet(`<h2>Contents ${DONE}</h2>
+    ${book.sample ? '' : `<h4 style="margin-top:6px">Go to page</h4><form class="gp" id="gpf"><input id="gpi" type="number" inputmode="numeric" min="1" max="${book.pages}" placeholder="1 to ${book.pages}" aria-label="Page number"><button class="pri" type="submit">Go</button></form>`}
+    <h4>Bookmarks</h4>${bms.length ? `<div class="list">${bms.map((b, k) => `<div class="row vr"><button class="row" data-a="bmgo" data-k="${k}"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--mute)"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span class="grow"><span>${esc(b.snip.trim())}…</span><small>${book.sample ? 'Welcome guide' : 'Page ' + (b.p + 1)}</small></span></button><button data-a="bmdel" data-k="${k}" aria-label="Remove bookmark" style="width:44px;flex:none;color:var(--mute)">${IC.x}</button></div>`).join('')}</div>` : '<p class="note" style="margin-top:0">No bookmarks yet. Open the player and tap Bookmark to save the sentence being read.</p>'}
+    <h4>Sections</h4>${hs.length ? `<div class="list toc">${hs.map(b => `<button class="row ${S[b.s[0]].h === here ? 'sel' : ''}" data-a="jump" data-i="${b.s[0]}">${IC.check}<span class="grow"><span>${esc(b.s.map(i => S[i].t).join(' '))}</span><small>${book.sample ? '' : 'Page ' + (b.p + 1)}</small></span></button>`).join('')}</div>` : '<p class="note" style="margin-top:0">No section headings were found in this book. Use Go to page instead.</p>'}`);
+}
+function sleepSheet() {
+  const opts = [[0, 'Off'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [-1, 'End of this chapter']];
+  const cur0 = SLEEP.mode === 2 ? -1 : SLEEP.mode === 1 ? SLEEP.min : 0;
+  sheet(`<h2>Sleep timer ${DONE}</h2><div class="list">${opts.map(([v, l]) => `<button class="row ${v === cur0 ? 'sel' : ''}" data-a="slpset" data-v="${v}">${IC.check}<span class="grow"><span>${l}</span></span></button>`).join('')}</div>
+    <p class="note">Playback pauses by itself, and your place is saved.</p>`);
 }
 
 /* ---------- import ---------- */
@@ -938,7 +1113,7 @@ async function importPdf(file) {
     sheet(`<h2>Could not open this PDF</h2><p>${/password/i.test(e && e.message) ? 'It is protected with a password.' : esc((e && e.message) || 'The file may be damaged.')}</p><button class="pri" data-a="close">OK</button>`);
   }
 }
-$('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importPdf(f); });
+$('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; closeSheet(); if (f) importPdf(f); });
 
 /* ---------- events ---------- */
 const ACT = {
@@ -971,9 +1146,21 @@ const ACT = {
   fs: a => { set.fs = Math.max(15, Math.min(28, set.fs + Number(a.dataset.v))); saveSet(); document.documentElement.style.setProperty('--fs', set.fs + 'px'); const r = $('#fsr'); if (r) r.value = set.fs; if (follow) mark(cur); },
   thr: async a => { const n = Number(a.dataset.v); if (n === set.threads) return; set.threads = n; saveSet(); settingsSheet(); if (eng.state === 'ready') { const was = playing; stop(); eng.state = 'none'; resetAudio(); await startEngine(false); settingsSheet(); if (was) play(); } },
   jump: a => { closeSheet(); jump(Number(a.dataset.i)); },
-  more: a => { const id = a.dataset.id; iget('meta', id).then(m => m && sheet(`<h2>${esc(m.title)}</h2><p class="meta">${m.audio ? 'Audiobook, ' + fmtLen(m.dur) : m.pages + ' pages'}, added ${new Date(m.added).toLocaleDateString()}</p><div style="display:grid;gap:10px"><button class="pri" data-a="open" data-id="${esc(id)}">Open</button><button class="sec" data-a="restart" data-id="${esc(id)}">Start from the beginning</button><button class="sec" style="color:#e5372b" data-a="del" data-id="${esc(id)}">Remove from library</button></div>`)); },
+  more: a => { const id = a.dataset.id; iget('meta', id).then(m => m && sheet(`<h2>${esc(m.title)}</h2><p class="meta">${m.audio ? 'Audiobook, ' + fmtLen(m.dur) : m.pages + ' pages'}, added ${new Date(m.added).toLocaleDateString()}</p><div class="sbtns"><button class="pri" data-a="open" data-id="${esc(id)}">Open</button><button class="sec" data-a="restart" data-id="${esc(id)}">Start from the beginning</button><button class="sec" style="color:#e5372b" data-a="del" data-id="${esc(id)}">Remove from library</button><button class="sec" data-a="close">Cancel</button></div>`)); },
+  add: () => addSheet(),
+  askv: () => askVoice(),
+  np: () => openNP(),
+  npclose: () => closeNP(),
+  filt: a => { filt = a.dataset.v; LS.set('kr.filt', filt); drawLibrary(); },
+  allv: () => { allVoices = !allVoices; settingsSheet(); },
+  spdstep: a => { set.speed = Math.round(Math.max(0.6, Math.min(2, set.speed + Number(a.dataset.v))) * 100) / 100; saveSet(); drawLabels(); drawPos(); speedChanged(); const r = $('#spd'); if (r) { r.value = set.speed; $('#spdv').textContent = set.speed.toFixed(2) + '×'; } },
+  bmk: () => toggleBookmark(),
+  bmgo: a => { const b = bookmarks()[Number(a.dataset.k)]; if (b) { closeSheet(); jump(bmIndex(b)); } },
+  bmdel: a => { const list = bookmarks(); list.splice(Number(a.dataset.k), 1); LS.set(bmKey(book.id), list); tocSheet(); drawNP(); },
+  sleep: () => sleepSheet(),
+  slpset: a => { const v = Number(a.dataset.v); if (!v) SLEEP.mode = 0; else if (v < 0) { SLEEP.mode = 2; SLEEP.chap = S[cur] ? S[cur].h : -1; } else { SLEEP.mode = 1; SLEEP.min = v; SLEEP.until = Date.now() + v * 60000; } closeSheet(); drawSleep(); toast(v ? (v < 0 ? 'Playback will pause at the end of this chapter.' : `Playback will pause in ${v} minutes.`) : 'Sleep timer off.'); },
   restart: a => { LS.del(posKey(a.dataset.id)); closeSheet(); openBook(a.dataset.id); },
-  del: async a => { const id = a.dataset.id; await idel('meta', id); await idel('raw', id); await idel('files', 'audio:' + id); LS.del(posKey(id)); if (LS.get('kr.last', '') === id) LS.del('kr.last'); closeSheet(); drawLibrary(); toast('Removed from your library.'); },
+  del: async a => { const id = a.dataset.id; await idel('meta', id); await idel('raw', id); await idel('files', 'audio:' + id); LS.del(posKey(id)); LS.del(bmKey(id)); if (LS.get('kr.last', '') === id) LS.del('kr.last'); closeSheet(); drawLibrary(); toast('Removed from your library.'); },
 };
 document.addEventListener('click', e => {
   const s = e.target.closest('.s');
@@ -988,12 +1175,12 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'spd') { set.speed = Number(t.value); $('#spdv').textContent = set.speed.toFixed(2) + '×'; saveSet(); drawLabels(); drawPos(); if (book && book.audio) au.playbackRate = set.speed; }
   if (t.id === 'fsr') { set.fs = Number(t.value); saveSet(); document.documentElement.style.setProperty('--fs', set.fs + 'px'); }
-  if (t.id === 'seek') { const i = Number(t.value); $('#where').textContent = book && !book.sample ? `Page ${S[i].p + 1} of ${book.pages} · ${Math.round((i + 1) / S.length * 100)}%` : ''; }
+  if (t.id === 'seek') { seeking = true; const i = Number(t.value); if (book && S[i]) $('#where').textContent = `${whereText(i)} · ${Math.round((i + 1) / S.length * 100)}%`; }
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'spd') speedChanged();
-  if (t.id === 'seek') jump(Number(t.value));
+  if (t.id === 'seek') { seeking = false; jump(Number(t.value)); }
   if (t.id && t.id.startsWith('opt-')) {
     set[t.id.slice(4)] = t.checked; saveSet();
     if (book && !book.sample) { const snip = S[cur] && S[cur].t.slice(0, 60); const was = playing; stop(); resetAudio(); build(); const k = S.findIndex(s => s.t.startsWith(snip)); cur = k >= 0 ? k : Math.min(cur, S.length - 1); mark(cur); savePos(); settingsSheet(); if (was) play(); }
@@ -1006,7 +1193,7 @@ document.addEventListener('keydown', e => {
   if ($('#rd').hidden || e.target.closest('input,textarea')) return;
   if (e.key === ' ') { e.preventDefault(); playing ? stop() : play(); }
   else if (e.key === 'ArrowRight') jump(cur + 1); else if (e.key === 'ArrowLeft') jump(cur - 1);
-  else if (e.key === 'Escape') closeSheet();
+  else if (e.key === 'Escape') { if (!$('#sheet').hidden) closeSheet(); else closeNP(); }
 });
 addEventListener('pagehide', savePos);
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
@@ -1014,7 +1201,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 /* ---------- boot ---------- */
 // offline start-up when the app is hosted on its own site (not available inside Claude)
 try { if ('serviceWorker' in navigator && !/(^|\.)claude(usercontent)?\.(ai|com)$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {}
+window.KR_TEST = { get cur() { return cur; }, get playing() { return playing; }, get waiting() { return waiting; }, SLEEP };
 drawLabels();
+setInterval(() => { if (SLEEP.mode === 1) { checkSleep(); if (!$('#np').hidden) drawSleep(); } }, 1000);
 (async () => {
   const last = LS.get('kr.last', ''), view = LS.get('kr.view', 'lib');
   if (view === 'reader' && last) await openBook(last); else await drawLibrary();

@@ -50,7 +50,8 @@ header. Keep this format: it works on both hosts. To rebuild, wrap the raw bytes
 
 Script sections, in order: helpers, storage, settings, sample book, PDF extraction, clean-up,
 sentences, library, voice engine, playback queue, iPhone voice fallback, transport, audiobooks,
-reader, sheets, import, events, boot.
+reader, now playing, bookmarks, sleep timer, sheets, import, events, boot. The whole script sits
+in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `waiting` and `SLEEP` for tests only.
 
 **Storage (keep keys and shapes compatible, people have data saved):**
 - IndexedDB `kokoro-reader` v1, stores `meta`, `raw`, `files` (with in-memory fallback).
@@ -58,7 +59,9 @@ reader, sheets, import, events, boot.
   - `raw[id]`: PDF books: per page `{w, h, l: [[text, x, yFromTop, fontSize, width], ...]}`.
     Audiobooks: the sync `blocks` array (below).
   - `files`: `model:kokoro-int8-v1` (Blob), `voice:<id>` (ArrayBuffer), `audio:<bookId>` (Blob).
-- localStorage: `kr.set` (settings), `kr.pos.<bookId>` = `{i, p, snip, t}`, `kr.last`, `kr.view`.
+- localStorage: `kr.set` (settings), `kr.pos.<bookId>` = `{i, p, snip, t}`, `kr.last`, `kr.view`,
+  `kr.filt` (library tab: all, pdf, audio), `kr.bm.<bookId>` = bookmarks `[{i, p, snip, t}]`
+  (removed with the book).
   Position is restored by sentence index, falling back to the `snip` text if the text changed.
 
 **PDF pipeline:** `linesOf()` (pdf.js items to lines, drops rotated text and raised footnote
@@ -81,8 +84,20 @@ sentence. Sync JSON written by the converter:
 **Reading position:** `toReading()` keeps the current sentence at `READ_LINE = 0.2` of the
 scroll area height (near the top, as the owner asked).
 
-**Design:** yellow band `#ffd60a` (dark: `#2a2508` with yellow ink), Literata for book text, system
-font for UI, highlighter `--hi`. Light and dark themes via `light-dark()` and `data-theme`.
+**Design (redesign of 2026-12-21, approved by the owner):** Apple Books / Music style. System font for
+UI, Literata for book text, yellow `#ffd60a` accent, highlighter `--hi`, light and dark via
+`light-dark()` tokens in `:root` and `data-theme`. Screens:
+- Library: large title, round + button (opens the Add a book sheet: PDF book or Audiobook .m4b),
+  voice status pill or download card, Continue card for `kr.last`, filter tabs, 3-column shelf.
+  Books without a cover image get a typographic cover coloured from the title (`coverColor()`);
+  audiobooks with a cover get a headphones badge.
+- Reader: top bar (back, chapter and page, contents, settings), thin progress line, floating mini
+  player (tap to open Now playing).
+- Now playing (`#np`): big cover on a deep shade of the cover colour, chapter, current sentence,
+  seek slider, transport, and Speed, Voice, Sleep, Bookmark buttons.
+- Sheets: Reading settings (grouped lists, voice grades, top voices with "All 28 voices"), Contents
+  (go to page, bookmarks, sections), Sleep timer (15/30/45/60 min or end of chapter).
+The design demo is a Claude Design canvas: https://claude.ai/artifact/QLGsGoE2xsFRbJggPq4FNe
 
 ## Deploy
 
@@ -122,6 +137,8 @@ Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310`, `--e
 ## Status and backlog (as of 2026-12-21)
 
 - The owner reported "some bugs" in the app that he will describe later. Ask him for them first.
+- New UI, sleep timer and bookmarks were built and tested in headless Chrome (light and dark, PDF,
+  audiobook, Kokoro playback) but not yet tried by the owner on his iPhone.
 - Fish engine: the tokenizers fix is in, but a full Fish run has not been confirmed yet.
 - Port the converter's newer clean-up to `clean()` in `index.html`: chapter-level grouping
   (`MAJOR`), joining heading words on one baseline, upper-case hyphen rejoin, `Chapter I: Title`
@@ -139,6 +156,7 @@ Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310`, `--e
 - Serve locally: `python3 -m http.server 8765` in the repo, open http://localhost:8765/.
 - Headless check: Chrome with `--autoplay-policy=no-user-gesture-required` via Playwright; import a
   PDF with `set_input_files('#file', ...)` or an audiobook with `#afile`, then check `.s.on` moves.
+  The inputs are hidden; the + button opens a sheet with labels for them.
 - Syntax: the same checks as CI (`node --check` on `.mjs` copies of the module files, and
   `new Function()` on the inline script).
 - Converter: `--text-only` and read the `.txt` before any long run.
