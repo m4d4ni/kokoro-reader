@@ -32,6 +32,7 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .cv .ab{position:absolute;left:6px;bottom:6px;z-index:2;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.72);color:#fff}
 .cv .ab svg{width:12px;height:12px}
 .vdl .err{display:block;margin-bottom:4px;color:#e5372b;font-weight:600}
+.diag{font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;background:var(--cell);color:var(--ink);border-radius:12px;padding:12px;max-height:55vh;overflow:auto;margin:0 0 12px;user-select:text;-webkit-user-select:text}
 </style>
 </head>
 <body>
@@ -227,6 +228,11 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 {
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
+// Diagnostics: a short log of what the voice engine and the player do, shown in Settings.
+const DIAG = [], T0 = performance.now();
+function log(msg) { DIAG.push(`${((performance.now() - T0) / 1000).toFixed(1)}s  ${msg}`); if (DIAG.length > 400) DIAG.splice(0, DIAG.length - 400); if (!$('#sheet').hidden && $('#diag')) drawDiag(); }
+window.addEventListener('error', e => log('page error: ' + e.message));
+window.addEventListener('unhandledrejection', e => log('page error: ' + String((e.reason && e.reason.message) || e.reason)));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -503,6 +509,8 @@ async function drawLibrary() {
 }
 
 /* ---------- voice engine (Kokoro in workers) ---------- */
+// Raise CODE_V whenever tts-worker.js or kokoro-core.js changes, so phones never mix old and new engine files.
+const CODE_V = 5;
 const MODEL = { parts: ['model/kokoro-int8.part0.wasm', 'model/kokoro-int8.part1.wasm', 'model/kokoro-int8.part2.wasm', 'model/kokoro-int8.part3.wasm'], bytes: 92361271, key: 'model:kokoro-int8-v2', oldKey: 'model:kokoro-int8-v1' };
 const eng = { state: 'none', got: 0, workers: [], voices: new Set(), rtf: 0, err: '' };
 const SR = 24000;
@@ -525,7 +533,7 @@ function drawVoiceCard() {
   else if (eng.state === 'downloading') c.innerHTML = `<div class="vdl" role="status"><b>Downloading the Kokoro voice</b><div class="bar"><i style="width:${Math.min(100, eng.got / MODEL.bytes * 100).toFixed(1)}%"></i></div><span class="meta">${mb(eng.got)} of ${mb(MODEL.bytes)} MB. Keep this screen open.</span></div>`;
   else if (set.engine === 'system' && !eng.err) c.innerHTML = `<button class="pill" data-a="askv"><i class="off"></i>Reading with the iPhone voice · Get Kokoro</button>`;
   else c.innerHTML = `<div class="vdl"><b>Get the Kokoro voice</b><span class="meta">${eng.err ? `<span class="err">${esc(eng.err)}</span> ` : ''}A one-time download of 92 MB. After that, books are read aloud fully on this phone, even in airplane mode. Use Wi-Fi if you can.</span>
-    <div class="vrow"><button class="pri" data-a="dl"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}</div></div>`;
+    <div class="vrow">${eng.err ? '<button class="sec" data-a="diag">Diagnostics</button>' : ''}<button class="pri" data-a="dl"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}</div></div>`;
 }
 function speedNote() { const x = eng.rtf.toFixed(1); return eng.rtf >= 1.1 ? `This phone makes speech ${x}× faster than it is spoken, so playback is smooth.` : `This phone makes speech at ${x}× real time, so there may be short pauses between sentences.`; }
 let statusMsg = '';
@@ -600,18 +608,24 @@ async function startEngine(download, retried) {
   try {
     let buf = await storedModel();
     fromStore = !!buf;
+    log(buf ? 'voice model found on this device (' + buf.byteLength + ' bytes)' : 'no voice model on this device yet');
     if (!buf && !download) { if (eng.damaged) { eng.damaged = false; eng.err = 'The saved voice was damaged, so it was removed.'; drawVoiceCard(); } return; }
     if (!buf) {
       eng.state = 'downloading'; eng.err = ''; drawVoiceCard();
+      const t = performance.now(); log('downloading the voice model');
       buf = await fetchModel();
+      log(`download complete in ${((performance.now() - t) / 1000).toFixed(0)} s, checked OK`);
       try { await iput('files', MODEL.key, buf); } catch {}
     }
     eng.state = 'loading'; drawVoiceCard(); engStatus('Starting the voice…');
+    const tb = performance.now(); log(`starting ${Math.max(1, Math.min(2, set.threads))} voice engine(s)`);
     await bootWorkers(buf);
+    log(`voice engine ready in ${((performance.now() - tb) / 1000).toFixed(1)} s`);
     eng.state = 'ready'; eng.err = ''; drawVoiceCard(); engStatus('');
     await ensureVoice(set.voice);
     pump();
   } catch (e) {
+    log('voice could not start: ' + ((e && e.message) || e));
     for (const w of eng.workers) w.w.terminate();
     eng.workers = []; eng.voices.clear(); eng.state = 'none';
     // A saved copy the engine cannot read is removed; when the person asked for the voice, fetch a fresh one once.
@@ -628,16 +642,17 @@ function bootWorkers(buf) {
   eng.workers = []; eng.voices.clear();
   const n = Math.max(1, Math.min(2, set.threads));
   return Promise.all(Array.from({ length: n }, (_, k) => new Promise((res, rej) => {
-    const w = new Worker(new URL('tts-worker.js', location.href), { type: 'module' });
+    const w = new Worker(new URL('tts-worker.js?v=' + CODE_V, location.href), { type: 'module' });
     const slot = { w, busy: null, ok: false };
     w.onmessage = e => onWorker(slot, e.data, res, rej);
-    w.onerror = e => { e.preventDefault && e.preventDefault(); if (!slot.ok) rej(new Error(e.message || 'voice engine failed to load')); else crashed(); };
+    w.onerror = e => { e.preventDefault && e.preventDefault(); log(`engine ${k + 1} failed: ${e.message || 'no details'}`); if (!slot.ok) rej(new Error(e.message || 'voice engine failed to load')); else crashed(); };
     eng.workers.push(slot);
     // Each engine gets its own copy; the last one takes the original, so the phone holds fewer copies.
     if (k === n - 1) w.postMessage({ type: 'init', buf }, [buf]); else w.postMessage({ type: 'init', buf: buf.slice(0) });
   })));
 }
 function crashed() {
+  log('a voice engine crashed, restarting');
   if (set.threads > 1) { set.threads = 1; saveSet(); toast('The phone ran low on memory, so the voice now uses one engine.'); }
   eng.state = 'none'; eng.inflight.clear(); startEngine(false);
 }
@@ -652,7 +667,7 @@ async function ensureVoice(id) {
     try { await iput('files', 'voice:' + id, buf); } catch {}
   }
   for (const s of eng.workers) s.w.postMessage({ type: 'voice', name: id, buf: buf.slice(0) });
-  eng.voices.add(id);
+  eng.voices.add(id); log('voice ' + id + ' loaded');
 }
 
 /* playback queue */
@@ -660,7 +675,7 @@ const au = new Audio(); au.preload = 'auto';
 const pv = new Audio();
 const cache = new Map();      // sentence index -> blob url
 eng.inflight = new Map();     // sentence index -> worker slot
-let epoch = 0, waiting = false, gapT = 0;
+let epoch = 0, waiting = false, gapT = 0, waitSince = 0;
 const AHEAD = 6;
 
 function wav(pcm) {
@@ -674,10 +689,16 @@ function wav(pcm) {
 const SILENT = URL.createObjectURL(wav(new Float32Array(1200)));
 
 function onWorker(slot, m, res, rej) {
-  if (m.type === 'ready') { slot.ok = true; res && res(); return; }
+  const k = eng.workers.indexOf(slot) + 1;
+  if (m.type === 'log') { log(`engine ${k}: ${m.text}`); return; }
+  if (m.type === 'stage') { const n = String(m.id).split(':')[1] || m.id; log(m.stage === 'received' ? `engine ${k}: got sentence ${n}` : `engine ${k}: sentence ${n} sounds worked out (${m.n} symbols) after ${(m.ms / 1000).toFixed(1)} s`); return; }
+  if (m.type === 'voiceok') return;
+  if (m.type === 'ready') { slot.ok = true; log(`engine ${k} ready`); res && res(); return; }
+  if (m.type === 'audio') log(`engine ${k}: sentence ${String(m.id).split(':')[1] || m.id} ready, ${(m.pcm.length / SR).toFixed(1)} s of speech made in ${(m.ms / 1000).toFixed(1)} s`);
+  if (m.type === 'error') log(`engine ${k}: ${m.where} failed: ${m.message}`);
   if (m.type === 'error' && m.where === 'init') { rej && rej(new Error(m.message)); return; }
   if (m.type === 'audio' || m.type === 'error') {
-    slot.busy = null;
+    slot.busy = null; slot.since = 0;
     const [ep, i] = String(m.id).split(':').map(Number);
     if (m.id && String(m.id).startsWith('pv')) { if (m.type === 'audio') { pv.src = URL.createObjectURL(wav(m.pcm)); pv.play().catch(() => {}); } pump(); return; }
     if (eng.inflight.get(i) === slot) eng.inflight.delete(i);
@@ -701,8 +722,9 @@ function pump() {
     let pick = -1;
     for (let i = cur; i < Math.min(S.length, cur + want); i++) if (!cache.has(i) && !eng.inflight.has(i)) { pick = i; break; }
     if (pick < 0) break;
-    if (!eng.voices.has(set.voice)) { ensureVoice(set.voice).then(pump).catch(() => {}); return; }
-    slot.busy = pick; eng.inflight.set(pick, slot);
+    if (!eng.voices.has(set.voice)) { ensureVoice(set.voice).then(pump).catch(e => { log('voice file failed: ' + ((e && e.message) || e)); engStatus('The voice file could not load.'); }); return; }
+    slot.busy = pick; slot.since = performance.now(); eng.inflight.set(pick, slot);
+    log(`sentence ${pick} sent to engine ${eng.workers.indexOf(slot) + 1} (${S[pick].t.length} letters)`);
     slot.w.postMessage({ type: 'gen', id: epoch + ':' + pick, text: S[pick].t, voice: set.voice, speed: set.speed });
   }
   for (const [i, u] of cache) if (i < cur - 1 || i > cur + AHEAD + 4) { if (u !== SILENT) URL.revokeObjectURL(u); cache.delete(i); }
@@ -760,11 +782,12 @@ function startClip() {
   if (set.engine === 'system') { waiting = false; setPlayIcon(); return sysSpeak(); }
   const u = cache.get(cur);
   if (u) {
-    waiting = false; au.src = u;
-    au.play().catch(() => { playing = false; setPlayIcon(); toast('Tap play to continue.'); });
+    waiting = false; au.src = u; log(`playing sentence ${cur}`);
+    au.play().catch(e => { log(`sentence ${cur} could not play: ${(e && e.name) || ''} ${(e && e.message) || ''}`); playing = false; setPlayIcon(); toast('Tap play to continue.'); });
     engStatus('');
   } else {
-    waiting = true;
+    if (!waiting) waitSince = performance.now();
+    waiting = true; log(`waiting for sentence ${cur} (engine: ${eng.state})`);
     engStatus(eng.state === 'ready' ? 'Preparing speech…' : eng.state === 'downloading' ? 'Downloading voice…' : 'Starting the voice…');
   }
   setPlayIcon(); pump();
@@ -803,6 +826,26 @@ function audSync() {
   if (lo !== cur) { cur = lo; mark(cur); savePos(); checkSleep(); } else drawPos();
 }
 au.addEventListener('timeupdate', audSync);
+au.addEventListener('error', () => { if (au.src && au.src !== SILENT) log('audio error ' + (au.error ? au.error.code + ' ' + (au.error.message || '') : '')); });
+// Watchdog: an engine that stays silent is restarted instead of leaving the spinner on for ever.
+setInterval(() => {
+  if (playing && waiting && eng.state === 'ready' && waitSince) { const t = Math.round((performance.now() - waitSince) / 1000); if (t >= 8) engStatus(`Preparing speech… ${t} s`); }
+  for (const slot of eng.workers) if (slot.busy != null && slot.since && performance.now() - slot.since > 60000) return engineHung(slot);
+}, 1000);
+function engineHung(slot) {
+  log(`engine ${eng.workers.indexOf(slot) + 1} gave no answer for 60 s`);
+  eng.hangs = (eng.hangs || 0) + 1;
+  const was = playing;
+  for (const w of eng.workers) w.w.terminate();
+  eng.workers = []; eng.voices.clear(); eng.inflight.clear(); eng.state = 'none';
+  if (eng.hangs > 2) {
+    stop(); eng.err = 'The voice engine stopped responding on this device. Open Settings, then Diagnostics, and send a screenshot.';
+    drawVoiceCard(); toast(eng.err); return;
+  }
+  if (set.threads > 1) { set.threads = 1; saveSet(); }
+  toast('The voice engine stopped responding, so it was restarted with one engine.');
+  resetAudio(); startEngine(false).then(() => { if (was && playing) startClip(); });
+}
 au.addEventListener('pause', () => { if (book && book.audio && playing) { playing = false; setPlayIcon(); savePos(); } });
 au.addEventListener('play', () => { if (book && book.audio && !playing) { playing = true; setPlayIcon(); } });
 
@@ -1113,6 +1156,7 @@ function settingsSheet() {
       ${tog('opt-cite', 'Skip citation marks', 'Reference numbers such as [12] or [3, 4]')}</div>
     <h4>Performance</h4><div class="seg"><button class="${set.threads === 1 ? 'sel' : ''}" data-a="thr" data-v="1">1 engine</button><button class="${set.threads === 2 ? 'sel' : ''}" data-a="thr" data-v="2">2 engines</button></div>
     <p class="note">Two engines prepare speech about twice as fast but use more memory. Choose one engine on older iPhones.${eng.rtf ? ' ' + speedNote() : ''}</p>`}
+    <div class="list" style="margin-top:22px"><button class="row" data-a="diag"><span class="grow"><span>Diagnostics</span><small>What the voice engine is doing, for finding problems</small></span></button></div>
     <h4>About</h4><p class="note" style="margin-top:0">Voice: Kokoro-82M by hexgrad (Apache 2.0). Built with ONNX Runtime Web, PDF.js and eSpeak NG. Books, your place in them and the voice stay on this device.</p>`);
 }
 function tocSheet() {
@@ -1123,6 +1167,15 @@ function tocSheet() {
     ${book.sample ? '' : `<h4 style="margin-top:6px">Go to page</h4><form class="gp" id="gpf"><input id="gpi" type="number" inputmode="numeric" min="1" max="${book.pages}" placeholder="1 to ${book.pages}" aria-label="Page number"><button class="pri" type="submit">Go</button></form>`}
     <h4>Bookmarks</h4>${bms.length ? `<div class="list">${bms.map((b, k) => `<div class="row vr"><button class="row" data-a="bmgo" data-k="${k}"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--mute)"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span class="grow"><span>${esc(b.snip.trim())}…</span><small>${book.sample ? 'Welcome guide' : 'Page ' + (b.p + 1)}</small></span></button><button data-a="bmdel" data-k="${k}" aria-label="Remove bookmark" style="width:44px;flex:none;color:var(--mute)">${IC.x}</button></div>`).join('')}</div>` : '<p class="note" style="margin-top:0">No bookmarks yet. Open the player and tap Bookmark to save the sentence being read.</p>'}
     <h4>Sections</h4>${hs.length ? `<div class="list toc">${hs.map(b => `<button class="row ${S[b.s[0]].h === here ? 'sel' : ''}" data-a="jump" data-i="${b.s[0]}">${IC.check}<span class="grow"><span>${esc(b.s.map(i => S[i].t).join(' '))}</span><small>${book.sample ? '' : 'Page ' + (b.p + 1)}</small></span></button>`).join('')}</div>` : '<p class="note" style="margin-top:0">No section headings were found in this book. Use Go to page instead.</p>'}`);
+}
+function diagText() {
+  const env = `Kokoro Reader, code ${CODE_V}${NOSW ? ' (offline mode off)' : navigator.serviceWorker && navigator.serviceWorker.controller ? ' (offline mode on)' : ''} · ${navigator.userAgent} · ${navigator.hardwareConcurrency || '?'} cores · secure ${window.isSecureContext} · engines setting ${set.threads} · engine ${eng.state}`;
+  return env + '\n\n' + DIAG.slice(-120).join('\n');
+}
+function drawDiag() { const d = $('#diag'); if (d) { d.textContent = diagText(); d.scrollTop = d.scrollHeight; } }
+function diagSheet() {
+  sheet(`<h2>Diagnostics ${DONE}</h2><p class="note" style="margin-top:0">Take a screenshot of this, or copy it, when something does not work.</p><pre id="diag" class="diag"></pre><div class="sbtns"><button class="sec" data-a="diagcopy">Copy</button></div>`);
+  drawDiag();
 }
 function sleepSheet() {
   const opts = [[0, 'Off'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], [-1, 'End of this chapter']];
@@ -1197,7 +1250,7 @@ const ACT = {
     try { pv.src = SILENT; pv.play().catch(() => {}); } catch {}
     await ensureVoice(a.dataset.v);
     const slot = eng.workers.find(s => !s.busy) || eng.workers[0];
-    slot.busy = 'pv'; slot.w.postMessage({ type: 'gen', id: 'pv:' + Date.now(), text: `Hello, I'm ${vname(a.dataset.v)}. This is how your books will sound.`, voice: a.dataset.v, speed: set.speed });
+    slot.busy = 'pv'; slot.since = performance.now(); slot.w.postMessage({ type: 'gen', id: 'pv:' + Date.now(), text: `Hello, I'm ${vname(a.dataset.v)}. This is how your books will sound.`, voice: a.dataset.v, speed: set.speed });
   },
   ssel: a => { set.sys = a.dataset.v; saveSet(); settingsSheet(); if (playing) sysSpeak(); },
   fs: a => { set.fs = Math.max(15, Math.min(28, set.fs + Number(a.dataset.v))); saveSet(); document.documentElement.style.setProperty('--fs', set.fs + 'px'); const r = $('#fsr'); if (r) r.value = set.fs; if (follow) mark(cur); },
@@ -1205,6 +1258,8 @@ const ACT = {
   jump: a => { closeSheet(); jump(Number(a.dataset.i)); },
   more: a => { const id = a.dataset.id; iget('meta', id).then(m => m && sheet(`<h2>${esc(m.title)}</h2><p class="meta">${m.audio ? 'Audiobook, ' + fmtLen(m.dur) : m.pages + ' pages'}, added ${new Date(m.added).toLocaleDateString()}</p><div class="sbtns"><button class="pri" data-a="open" data-id="${esc(id)}">Open</button><button class="sec" data-a="restart" data-id="${esc(id)}">Start from the beginning</button><button class="sec" style="color:#e5372b" data-a="del" data-id="${esc(id)}">Remove from library</button><button class="sec" data-a="close">Cancel</button></div>`)); },
   add: () => addSheet(),
+  diag: () => diagSheet(),
+  diagcopy: () => { try { navigator.clipboard.writeText(diagText()).then(() => toast('Copied.'), () => toast('Copy is not allowed here. Take a screenshot instead.')); } catch { toast('Copy is not allowed here. Take a screenshot instead.'); } },
   askv: () => askVoice(),
   np: () => openNP(),
   npclose: () => closeNP(),
@@ -1257,8 +1312,14 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveP
 
 /* ---------- boot ---------- */
 // offline start-up when the app is hosted on its own site (not available inside Claude)
-try { if ('serviceWorker' in navigator && !/(^|\.)claude(usercontent)?\.(ai|com)$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {}
-window.KR_TEST = { get cur() { return cur; }, get playing() { return playing; }, get waiting() { return waiting; }, SLEEP };
+// Add ?nosw to the address to turn offline mode off (for testing): removes the saved copy and does not register it again.
+const NOSW = /[?&]nosw\b/.test(location.search);
+try {
+  if ('serviceWorker' in navigator && NOSW) { navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())); caches.keys().then(ks => ks.forEach(k => caches.delete(k))); log('offline mode turned off for testing (?nosw)'); }
+  else if ('serviceWorker' in navigator && !/(^|\.)claude(usercontent)?\.(ai|com)$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').then(() => log('offline mode on'), e => log('offline mode could not start: ' + e.message));
+} catch {}
+window.KR_TEST = { get cur() { return cur; }, get playing() { return playing; }, get waiting() { return waiting; }, get clips() { return cache.size; }, get rtf() { return eng.rtf; }, SLEEP };
+log(`opened · ${navigator.userAgent} · ${navigator.hardwareConcurrency || '?'} cores · secure context ${window.isSecureContext}`);
 drawLabels();
 setInterval(() => { if (SLEEP.mode === 1) { checkSleep(); if (!$('#np').hidden) drawSleep(); } }, 1000);
 (async () => {

@@ -116,6 +116,12 @@ export async function createSession(modelBytes) {
   return session;
 }
 
+// Start-up check: the text-to-sounds part (eSpeak) must work before the engine reports ready.
+export async function checkText() {
+  const p = await toPhonemes('Hello.', 'a');
+  if (!p || !p.length) throw new Error('The text-to-sounds part gave no result.');
+}
+
 export function setVoice(name, buffer) { voices.set(name, new Float32Array(buffer)); }
 export function hasVoice(name) { return voices.has(name); }
 
@@ -139,8 +145,9 @@ async function speakPh(ph, voice, speed) {
   return z;
 }
 
-export async function generate(text, voice = 'af_heart', speed = 1) {
+export async function generate(text, voice = 'af_heart', speed = 1, onStage) {
   const ph = await toPhonemes(text, voice[0] === 'b' ? 'b' : 'a');
+  if (onStage) onStage('phonemes', ph.length);
   return trim(await speakPh(ph, voice, speed));
 }
 

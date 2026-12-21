@@ -141,6 +141,33 @@ Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310`, `--e
 - `.gitignore` keeps PDFs, `.m4b`, `.txt` (except README.txt) and work folders out of git.
   Never commit the owner's books.
 
+## Releases and the offline cache (read before changing any .js file)
+
+- An iPhone once ran a new `index.html` with an old `tts-worker.js` kept by the offline cache
+  (error `m.blob.arrayBuffer`). Cause: GitHub Pages lets browsers cache files for 10 minutes, and
+  the old `sw.js` saved files with `addAll()` from that HTTP cache, so a release saved stale code.
+- Now: the page opens `tts-worker.js?v=CODE_V`, and the worker imports `kokoro-core.js` with the same
+  `?v=`. Raise `CODE_V` in `index.html` whenever `tts-worker.js` or `kokoro-core.js` changes.
+- `sw.js`: install uses `cache: 'reload'`; the app's own code (`index.html`, `kokoro-core.js`,
+  `tts-worker.js`, manifest) is network first with the saved copy as the offline fallback
+  (`ignoreSearch`); `lib/`, icons and voices are cache first; `model/` is never touched.
+- To test an update the way a phone sees it, serve the folder with `Cache-Control: max-age=600`,
+  open the old release in a persistent Chrome profile, swap in the new files, reload once and start
+  the voice. Test in WebKit too (`apt-get install webkit2gtk-driver`, Selenium `webdriver.WebKitGTK`
+  under `xvfb-run`); each WebKit session starts empty, so download the voice in the same session.
+
+## Safari notes and diagnostics
+
+- Safari 26.4 has no `ReadableStream[Symbol.asyncIterator]`; `lib/phonemizer.js` uses `for await` on a
+  stream while unpacking eSpeak, so in Safari it failed silently and every sentence hung. `tts-worker.js`
+  adds that piece before importing the core. The worker's `init` also runs `checkText()` (20 s limit),
+  so the engine never reports ready unless text can be turned into sounds.
+- Chrome and Linux WebKit both have the feature, so they hid the bug. To act like Safari in a test,
+  prepend `delete ReadableStream.prototype[Symbol.asyncIterator];` to the worker (Playwright route).
+- Settings, Diagnostics: a log of engine and player steps (`log()` in index.html) with a Copy button.
+  `?nosw` in the address turns offline mode off for testing. A watchdog restarts an engine that gives
+  no answer for 60 s (one engine after that) and shows an error after 3 tries.
+
 ## Status and backlog (as of 2026-12-21)
 
 - The owner reported "some bugs" in the app that he will describe later. Ask him for them first.
