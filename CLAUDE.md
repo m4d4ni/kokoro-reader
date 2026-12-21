@@ -58,7 +58,14 @@ in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `waiting` and `SL
   - `meta[id]`: `{id, title, pages, added, opened?, cover (JPEG data URL), chars, n (sentences), audio?, voice?, dur?}`
   - `raw[id]`: PDF books: per page `{w, h, l: [[text, x, yFromTop, fontSize, width], ...]}`.
     Audiobooks: the sync `blocks` array (below).
-  - `files`: `model:kokoro-int8-v1` (Blob), `voice:<id>` (ArrayBuffer), `audio:<bookId>` (Blob).
+  - `files`: `model:kokoro-int8-v2` (ArrayBuffer, exactly 92,361,271 bytes), `voice:<id>` (ArrayBuffer),
+    `audio:<bookId>` (Blob). Older versions saved the model as a Blob under `model:kokoro-int8-v1`;
+    `storedModel()` moves a good one over and deletes the old key.
+  - Model safety (added after an iPhone "protobuf parsing failed" error): `fetchModel()` writes the
+    four parts straight into one buffer with `cache: 'no-store'` and throws if any part is cut off;
+    `modelOk()` checks the size and the ONNX first byte (8) before saving or using; a saved copy the
+    engine cannot read is deleted, and tapping Download voice fetches a fresh one. Never reuse a
+    saved model without these checks.
 - localStorage: `kr.set` (settings), `kr.pos.<bookId>` = `{i, p, snip, t}`, `kr.last`, `kr.view`,
   `kr.filt` (library tab: all, pdf, audio), `kr.bm.<bookId>` = bookmarks `[{i, p, snip, t}]`
   (removed with the book).

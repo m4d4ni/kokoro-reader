@@ -8,7 +8,7 @@ self.onmessage = async (e) => {
   try {
     if (m.type === 'init') {
       ready = (async () => {
-        const bytes = new Uint8Array(await m.blob.arrayBuffer());
+        const bytes = new Uint8Array(m.buf || await m.blob.arrayBuffer());
         await createSession(bytes);
       })();
       await ready;

@@ -31,6 +31,7 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 .cv .ab{position:absolute;left:6px;bottom:6px;z-index:2;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.72);color:#fff}
 .cv .ab svg{width:12px;height:12px}
+.vdl .err{display:block;margin-bottom:4px;color:#e5372b;font-weight:600}
 </style>
 </head>
 <body>
@@ -502,7 +503,7 @@ async function drawLibrary() {
 }
 
 /* ---------- voice engine (Kokoro in workers) ---------- */
-const MODEL = { parts: ['model/kokoro-int8.part0.wasm', 'model/kokoro-int8.part1.wasm', 'model/kokoro-int8.part2.wasm', 'model/kokoro-int8.part3.wasm'], bytes: 92361271, key: 'model:kokoro-int8-v1' };
+const MODEL = { parts: ['model/kokoro-int8.part0.wasm', 'model/kokoro-int8.part1.wasm', 'model/kokoro-int8.part2.wasm', 'model/kokoro-int8.part3.wasm'], bytes: 92361271, key: 'model:kokoro-int8-v2', oldKey: 'model:kokoro-int8-v1' };
 const eng = { state: 'none', got: 0, workers: [], voices: new Set(), rtf: 0, err: '' };
 const SR = 24000;
 
@@ -523,51 +524,106 @@ function drawVoiceCard() {
   else if (eng.state === 'loading') c.innerHTML = `<div class="pill" role="status"><i class="w"></i>Starting the Kokoro voice…</div>`;
   else if (eng.state === 'downloading') c.innerHTML = `<div class="vdl" role="status"><b>Downloading the Kokoro voice</b><div class="bar"><i style="width:${Math.min(100, eng.got / MODEL.bytes * 100).toFixed(1)}%"></i></div><span class="meta">${mb(eng.got)} of ${mb(MODEL.bytes)} MB. Keep this screen open.</span></div>`;
   else if (set.engine === 'system' && !eng.err) c.innerHTML = `<button class="pill" data-a="askv"><i class="off"></i>Reading with the iPhone voice · Get Kokoro</button>`;
-  else c.innerHTML = `<div class="vdl"><b>Get the Kokoro voice</b><span class="meta">${eng.err ? esc(eng.err) + ' ' : ''}A one-time download of 92 MB. After that, books are read aloud fully on this phone, even in airplane mode. Use Wi-Fi if you can.</span>
+  else c.innerHTML = `<div class="vdl"><b>Get the Kokoro voice</b><span class="meta">${eng.err ? `<span class="err">${esc(eng.err)}</span> ` : ''}A one-time download of 92 MB. After that, books are read aloud fully on this phone, even in airplane mode. Use Wi-Fi if you can.</span>
     <div class="vrow"><button class="pri" data-a="dl"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download voice</button>${'speechSynthesis' in window ? '<button class="sec" data-a="usesys">Use iPhone voice for now</button>' : ''}</div></div>`;
 }
 function speedNote() { const x = eng.rtf.toFixed(1); return eng.rtf >= 1.1 ? `This phone makes speech ${x}× faster than it is spoken, so playback is smooth.` : `This phone makes speech at ${x}× real time, so there may be short pauses between sentences.`; }
 let statusMsg = '';
 function engStatus(msg) { statusMsg = msg || ''; drawMini(); }
 
+// A complete Kokoro model is exactly MODEL.bytes long and starts with the ONNX header byte 8.
+function modelOk(buf) { return !!buf && buf.byteLength === MODEL.bytes && new Uint8Array(buf, 0, 1)[0] === 8; }
+// Download the four parts straight into one buffer, checking that every byte arrived.
 async function fetchModel() {
-  const blobs = [];
+  const out = new Uint8Array(MODEL.bytes);
+  let at = 0, tick = 0;
   eng.got = 0;
   for (const url of MODEL.parts) {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error('Download failed (' + r.status + ')');
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`Download failed (error ${r.status}).`);
+    let pos = 0, head = new Uint8Array(0), s = -1, e = -1;
+    const take = (c, c0) => { // copy the part of this chunk that lies inside the model payload [s, e)
+      const a = Math.max(s, c0), b = Math.min(e, c0 + c.length);
+      if (b <= a) return;
+      if (at + (b - a) > MODEL.bytes) throw new Error('The voice file on the server has an unexpected size.');
+      out.set(c.subarray(a - c0, b - c0), at); at += b - a;
+    };
+    const feed = c => {
+      eng.got += c.length;
+      if (s < 0) {
+        const h = new Uint8Array(head.length + c.length); h.set(head); h.set(c, head.length); head = h;
+        if (head.length < 64) return;
+        [s, e] = payload(head); take(head, 0); pos = head.length; return;
+      }
+      take(c, pos); pos += c.length;
+    };
     if (r.body && r.body.getReader) {
-      const rd = r.body.getReader(), chunks = [];
-      let tick = 0;
-      for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); eng.got += value.length; if (Date.now() - tick > 200) { tick = Date.now(); drawVoiceCard(); engStatus(`Downloading voice ${(eng.got / MODEL.bytes * 100).toFixed(0)}%`); } }
-      blobs.push(await unwrapBlob(new Blob(chunks)));
-    } else { const b = await r.blob(); eng.got += b.size; blobs.push(await unwrapBlob(b)); drawVoiceCard(); }
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        feed(value);
+        if (Date.now() - tick > 200) { tick = Date.now(); drawVoiceCard(); engStatus(`Downloading voice ${Math.min(100, eng.got / MODEL.bytes * 100).toFixed(0)}%`); }
+      }
+    } else feed(new Uint8Array(await r.arrayBuffer()));
+    if (s < 0 && head.length) { [s, e] = payload(head); take(head, 0); pos = head.length; }
+    if (s < 0 || pos < e) throw new Error('The download was cut off before it finished.');
   }
-  return new Blob(blobs, { type: 'application/octet-stream' });
+  if (at !== MODEL.bytes) throw new Error('The download was incomplete.');
+  return out.buffer;
+}
+// The saved model, checked. A damaged copy is thrown away; one saved by an older version is moved over.
+async function storedModel() {
+  let buf = null;
+  try { buf = await iget('files', MODEL.key); } catch {}
+  if (buf && !(buf instanceof ArrayBuffer)) buf = null;
+  if (!buf) {
+    let old = null;
+    try { old = await iget('files', MODEL.oldKey); } catch {}
+    if (old) {
+      try { const b = old.arrayBuffer ? await old.arrayBuffer() : null; if (modelOk(b)) { buf = b; try { await iput('files', MODEL.key, b); } catch {} } } catch {}
+      try { await idel('files', MODEL.oldKey); } catch {}
+    }
+  }
+  if (buf && !modelOk(buf)) { try { await idel('files', MODEL.key); } catch {} eng.damaged = true; buf = null; }
+  return buf;
+}
+function friendlyErr(e) {
+  const m = String((e && e.message) || e || '');
+  if (/protobuf|session|ERROR_CODE/i.test(m)) return 'The voice file was damaged, so it was removed.';
+  if (/memory|allocat/i.test(m)) return 'The phone ran out of memory while starting the voice.';
+  return m.replace(/\.*$/, '.');
 }
 
-async function startEngine(download) {
+async function startEngine(download, retried) {
   if (eng.state === 'downloading' || eng.state === 'loading' || eng.state === 'ready') return;
+  let fromStore = false;
   try {
-    let blob = await iget('files', MODEL.key);
-    if (!blob && !download) return;
-    if (!blob) {
+    let buf = await storedModel();
+    fromStore = !!buf;
+    if (!buf && !download) { if (eng.damaged) { eng.damaged = false; eng.err = 'The saved voice was damaged, so it was removed.'; drawVoiceCard(); } return; }
+    if (!buf) {
       eng.state = 'downloading'; eng.err = ''; drawVoiceCard();
-      blob = await fetchModel();
-      try { await iput('files', MODEL.key, blob); } catch {}
+      buf = await fetchModel();
+      try { await iput('files', MODEL.key, buf); } catch {}
     }
     eng.state = 'loading'; drawVoiceCard(); engStatus('Starting the voice…');
-    await bootWorkers(blob);
-    eng.state = 'ready'; drawVoiceCard(); engStatus('');
+    await bootWorkers(buf);
+    eng.state = 'ready'; eng.err = ''; drawVoiceCard(); engStatus('');
     await ensureVoice(set.voice);
     pump();
   } catch (e) {
-    eng.state = 'none'; eng.err = ('Something went wrong: ' + (e.message || e)).replace(/\.*$/, '.'); drawVoiceCard(); engStatus('');
-    toast('The voice could not start. ' + (e.message || ''));
+    for (const w of eng.workers) w.w.terminate();
+    eng.workers = []; eng.voices.clear(); eng.state = 'none';
+    // A saved copy the engine cannot read is removed; when the person asked for the voice, fetch a fresh one once.
+    const bad = fromStore && /protobuf|ERROR_CODE|session/i.test(String((e && e.message) || e));
+    if (bad) try { await idel('files', MODEL.key); } catch {}
+    if (bad && download && !retried) return startEngine(true, true);
+    eng.err = friendlyErr(e); drawVoiceCard(); engStatus('');
+    toast('The voice could not start. ' + eng.err + ' Tap Download voice to try again.');
   }
 }
 
-function bootWorkers(blob) {
+function bootWorkers(buf) {
   for (const w of eng.workers) w.w.terminate();
   eng.workers = []; eng.voices.clear();
   const n = Math.max(1, Math.min(2, set.threads));
@@ -577,7 +633,8 @@ function bootWorkers(blob) {
     w.onmessage = e => onWorker(slot, e.data, res, rej);
     w.onerror = e => { e.preventDefault && e.preventDefault(); if (!slot.ok) rej(new Error(e.message || 'voice engine failed to load')); else crashed(); };
     eng.workers.push(slot);
-    w.postMessage({ type: 'init', blob });
+    // Each engine gets its own copy; the last one takes the original, so the phone holds fewer copies.
+    if (k === n - 1) w.postMessage({ type: 'init', buf }, [buf]); else w.postMessage({ type: 'init', buf: buf.slice(0) });
   })));
 }
 function crashed() {
