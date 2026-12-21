@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 
 import numpy as np
@@ -645,6 +645,7 @@ def main() -> None:
 
     todo_chars = sum(len(b["x"]) for c in chaps for b in c["blocks"])
     done_chars, t0, audio_sec = 0, time.time(), 0.0
+    recent = deque()  # (time, audio seconds, characters) over the last minute, for the current speed
     durations, timelines = [], []
     for ci, c in enumerate(chaps, 1):
         sig = hashlib.sha1(json.dumps([c["blocks"], engine_key]).encode()).hexdigest()[:12]
@@ -688,10 +689,21 @@ def main() -> None:
                     entry[2].append([s, round((start + span * acc / sum(w)) * 1000 / SR)])
                     acc += wi
                 done_chars += len(text)
-                el = time.time() - t0
+                now = time.time()
+                el = now - t0
                 frac = min(1.0, done_chars / max(1, todo_chars))
-                eta = el / max(frac, 1e-6) * (1 - frac) if el > 5 else 0
-                rt = audio_sec / el if el else 0
+                # Speed and time left come from the last minute, so a slow spell (the Mac asleep or busy)
+                # does not drag the numbers down for the rest of the run.
+                recent.append((now, audio_sec, done_chars))
+                while len(recent) > 2 and now - recent[0][0] > 60:
+                    recent.popleft()
+                span = now - recent[0][0]
+                if span > 5:
+                    rt = (audio_sec - recent[0][1]) / span
+                    cps = (done_chars - recent[0][2]) / span
+                else:
+                    rt, cps = (audio_sec / el if el else 0), (done_chars / el if el else 0)
+                eta = (todo_chars - done_chars) / cps if cps > 0 and el > 5 else 0
                 print(f"\r  Chapter {ci}/{len(chaps)}  {frac * 100:5.1f}%  {rt:4.1f}x real time  "
                       f"{('about ' + fmt_dur(eta) + ' left') if eta else ''}   ", end="", flush=True)
             prev_kind = b["k"]
