@@ -60,7 +60,7 @@ VOICES = {
     "af_sky": "American, female", "af_alloy": "American, female", "af_jessica": "American, female", "af_river": "American, female",
     "am_michael": "American, male, calm", "am_fenrir": "American, male, deep", "am_puck": "American, male, lively",
     "am_echo": "American, male", "am_eric": "American, male", "am_liam": "American, male", "am_onyx": "American, male",
-    "am_adam": "American, male", "bf_emma": "British, female, clear", "bf_isabella": "British, female",
+    "am_adam": "American, male", "am_santa": "American, male, jolly", "bf_emma": "British, female, clear", "bf_isabella": "British, female",
     "bf_alice": "British, female", "bf_lily": "British, female", "bm_george": "British, male, classic",
     "bm_fable": "British, male, storyteller", "bm_lewis": "British, male", "bm_daniel": "British, male",
 }
