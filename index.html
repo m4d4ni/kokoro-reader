@@ -101,6 +101,13 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 #text{max-width:680px;margin:0 auto;padding:18px max(24px,var(--sr)) 240px max(24px,var(--sl));font:var(--fs,19px)/1.68 var(--rf);color:var(--read)}
 .pg{content-visibility:auto;contain-intrinsic-size:auto 900px;margin:0 -4px;padding:0 4px} /* room for the highlight's edge, same text width */
 .pn{font:600 12px/1 var(--ui);color:var(--mute);display:flex;align-items:center;gap:10px;margin:26px 0 14px}.pn::after{content:"";flex:1;height:1px;background:var(--line)}
+#text .fig{margin:1.2em auto 1.4em}
+.fig button{position:relative;display:block;width:100%;background:#fff;border-radius:8px;overflow:hidden;cursor:zoom-in}
+.fig button::after{content:"";position:absolute;inset:0;border-radius:8px;box-shadow:inset 0 0 0 1px light-dark(rgba(0,0,0,.08),transparent);background:light-dark(transparent,rgba(0,0,0,.14))}
+.fig img{display:block;width:100%;height:100%;object-fit:contain}
+#pv{position:fixed;inset:0;z-index:35;background:#000;touch-action:none;overflow:hidden;display:grid;place-items:center}
+#pv img{background:#fff;will-change:transform;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;pointer-events:none}
+#pv .x{position:absolute;top:calc(10px + var(--st));right:max(14px,var(--sr));width:44px;height:44px;border-radius:50%;background:rgba(60,60,64,.72);color:#fff;display:grid;place-items:center}
 #text p{margin:0 0 1em}#text h2{font:700 1.3em/1.2 var(--rf);margin:1.4em 0 .6em;color:var(--ink)}
 .s{border-radius:5px;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:2px 0;transition:background .2s,color .2s,box-shadow .2s}
 .s>span{position:relative} /* text is always painted above every highlight, so a highlighted line never covers letters on the line above */
@@ -221,6 +228,7 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 </style>
 <div id="veil" hidden data-a="close"></div>
 <div id="sheet" hidden role="dialog" aria-modal="true"><div class="grab"></div><div class="in" id="sin"></div></div>
+<div id="pv" role="dialog" aria-label="Picture" hidden><img alt=""><button class="x" data-a="picx" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
 <div id="busy" hidden><div class="box"><b id="btxt">Opening the book</b><div class="bar"><i id="bbar" style="width:0"></i></div><div class="meta" id="bsub"></div></div></div>
 <div id="toast" hidden role="status"></div>
 
@@ -275,14 +283,14 @@ async function tx(store, mode, fn) {
   const d = await db();
   return new Promise((res, rej) => { const t = d.transaction(store, mode); const r = fn(t.objectStore(store)); t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error); });
 }
-const iget = (s, k) => tx(s, 'readonly', x => x.get(k)).catch(() => mem[s].get(k));
+const iget = (s, k) => tx(s, 'readonly', x => x.get(k)).catch(() => undefined).then(v => (v === undefined ? mem[s].get(k) : v)); // what could not be saved stays in memory until the app closes
 const iput = (s, k, v) => tx(s, 'readwrite', x => x.put(v, k)).catch(() => { mem[s].set(k, v); });
-const idel = (s, k) => tx(s, 'readwrite', x => x.delete(k)).catch(() => mem[s].delete(k));
+const idel = (s, k) => { mem[s].delete(k); return tx(s, 'readwrite', x => x.delete(k)).catch(() => {}); };
 const iall = s => tx(s, 'readonly', x => x.getAll()).catch(() => [...mem[s].values()]);
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
 
 /* ---------- settings ---------- */
-const DEF = { engine: 'kokoro', voice: 'af_heart', speed: 1, fs: 19, hf: true, pn: true, fn: true, cite: true, toc: true, threads: (navigator.hardwareConcurrency || 2) >= 4 ? 2 : 1, sys: '' };
+const DEF = { engine: 'kokoro', voice: 'af_heart', speed: 1, fs: 19, hf: true, pn: true, fn: true, cite: true, toc: true, pics: true, threads: (navigator.hardwareConcurrency || 2) >= 4 ? 2 : 1, sys: '' };
 const set = Object.assign({}, DEF, LS.get('kr.set', {}));
 const saveSet = () => LS.set('kr.set', set);
 const VOICES = [
@@ -315,13 +323,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 
 // Turn pdf.js text items into lines: [text, x, yFromTop, fontSize, width]
 function linesOf(items, vp) {
-  const out = [];
+  const out = [], side = [];
   let cur = null;
   const flush = () => { if (cur && cur.t.trim()) out.push([cur.t.replace(/\s+/g, ' ').trim(), Math.round(cur.x0), Math.round(cur.y * 10) / 10, Math.round(cur.s * 10) / 10, Math.round(cur.x1 - cur.x0)]); cur = null; };
   for (const it of items) {
     if (!it.str) { if (it.hasEOL) flush(); continue; }
     const tr = pdfjsLib.Util.transform(vp.transform, it.transform);
-    if (Math.abs(tr[1]) > Math.abs(tr[0]) * 0.3 || Math.abs(tr[2]) > Math.abs(tr[3]) * 0.3) continue; // rotated or vertical text
+    if (Math.abs(tr[1]) > Math.abs(tr[0]) * 0.3 || Math.abs(tr[2]) > Math.abs(tr[3]) * 0.3) { // rotated or vertical text, such as the name of a chart's axis
+      const a = Math.hypot(tr[0], tr[1]) || 1, c = Math.hypot(tr[2], tr[3]) || 1, w = it.width * vp.scale, X = [0, tr[0] / a * w, tr[2], tr[0] / a * w + tr[2]].map(v => v + tr[4]), Y = [0, tr[1] / a * w, tr[3], tr[1] / a * w + tr[3]].map(v => v + tr[5]);
+      if (it.str.trim() && c) side.push([Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]);
+      continue;
+    }
     const s = Math.hypot(tr[2], tr[3]) || it.height || 10, x = tr[4], y = tr[5], w = it.width * vp.scale;
     if (cur && Math.abs(y - cur.y) <= Math.max(cur.s, s) * 0.5 && x >= cur.x1 - cur.s * 2) {
       // drop raised footnote markers such as ¹ or 12 printed small above the line
@@ -335,7 +347,229 @@ function linesOf(items, vp) {
     if (it.hasEOL) flush();
   }
   flush();
-  return { w: Math.round(vp.width), h: Math.round(vp.height), l: out };
+  return { w: Math.round(vp.width), h: Math.round(vp.height), l: out, r: side };
+}
+
+/* ---------- figures in a PDF ---------- */
+// A PDF does not say what is a figure, so the photos, drawings and charts are found from what is painted on the page.
+// Left out: page backgrounds, repeated logos, ornaments, tables and boxes around text. tools/pdf2audiobook.py has the
+// same rules in Python; keep the two in step.
+const FIG = { straight: 0, curved: 1, image: 2, cell: 4 }; // kinds of mark, and the grid size in points
+const CAPTION = /^(?:figure|fig\.?|chart|diagram|graph|map|photo(?:graph)?|plate|illustration|exhibit)\s*[\divxlc]/i, TABLECAP = /^table\s*[\divxlc]/i;
+
+// Everything painted on a page, as [x0, y0, x1, y1, kind, count] in points from the top left. Marks in the same spot are counted together.
+async function marksOf(page, vp) {
+  const O = pdfjsLib.OPS, U = pdfjsLib.Util, ops = await page.getOperatorList(), out = new Map();
+  const box = (b, t) => U.getAxialAlignedBoundingBox(b, t);
+  const cut = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  let g = { m: vp.transform, clip: [0, 0, vp.width, vp.height], fw: false, sw: false }, path = null, willClip = false, skip = 0;
+  const stack = [], push = () => stack.push(Object.assign({}, g)), pop = () => { if (stack.length) g = stack.pop(); };
+  const add = (b, kind) => {
+    b = cut(b, g.clip); if (skip || b[2] < b[0] || b[3] < b[1]) return;
+    if (kind === FIG.image && (b[2] - b[0] < 4 || b[3] - b[1] < 4)) kind = FIG.straight; // a rule made of a stretched picture
+    const c = FIG.cell, k = [b[0] / c | 0, b[1] / c | 0, b[2] / c | 0, b[3] / c | 0, kind].join(), o = out.get(k);
+    if (o) { for (const i of [0, 1]) o[i] = Math.min(o[i], b[i]); for (const i of [2, 3]) o[i] = Math.max(o[i], b[i]); o[5]++; } else out.set(k, [...b, kind, 1]);
+  };
+  const unit = m => add(box([0, 0, 1, 1], m), FIG.image);
+  // the box around a path, and whether it has curves or slanted lines
+  const shape = (list, a) => {
+    const b = [Infinity, Infinity, -Infinity, -Infinity]; let i = 0, at = null, curved = false;
+    const pt = () => { const p = U.applyTransform([a[i], a[i + 1]], g.m); i += 2; b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); return p; };
+    for (const o of list) {
+      if (o === O.moveTo) at = pt();
+      else if (o === O.lineTo) { const p = pt(); if (at && Math.abs(p[0] - at[0]) > 1 && Math.abs(p[1] - at[1]) > 1) curved = true; at = p; }
+      else if (o === O.curveTo) { pt(); pt(); at = pt(); curved = true; }
+      else if (o === O.curveTo2 || o === O.curveTo3) { pt(); at = pt(); curved = true; }
+      else if (o === O.rectangle) { const [x, y, w, h] = [a[i], a[i + 1], a[i + 2], a[i + 3]]; for (const c of [[x + w, y], [x, y + h], [x + w, y + h]]) { const p = U.applyTransform(c, g.m); b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); } at = pt(); i += 2; }
+    }
+    return { b, kind: curved ? FIG.curved : FIG.straight };
+  };
+  const FILL = new Set([O.fill, O.eoFill]), BOTH = new Set([O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]), STROKE = new Set([O.stroke, O.closeStroke]);
+  const white = a => a[0] >= 250 && a[1] >= 250 && a[2] >= 250;
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const f = ops.fnArray[i], a = ops.argsArray[i];
+    if (f === O.save) push();
+    else if (f === O.restore) pop();
+    else if (f === O.transform) g.m = U.transform(g.m, a);
+    else if (f === O.paintFormXObjectBegin) { push(); if (Array.isArray(a[0]) && a[0].length === 6) g.m = U.transform(g.m, a[0]); if (a[1]) g.clip = cut(g.clip, box(a[1], g.m)); }
+    else if (f === O.paintFormXObjectEnd) pop();
+    else if (f === O.beginAnnotation) skip++;
+    else if (f === O.endAnnotation) skip = Math.max(0, skip - 1);
+    else if (f === O.setFillRGBColor) g.fw = white(a);
+    else if (f === O.setFillColorN) g.fw = false;
+    else if (f === O.setStrokeRGBColor) g.sw = white(a);
+    else if (f === O.setStrokeColorN) g.sw = false;
+    else if (f === O.constructPath) { path = shape(a[0], a[1]); if (path.b[0] === Infinity) path = null; }
+    else if (f === O.clip || f === O.eoClip) willClip = true;
+    else if (f === O.endPath || FILL.has(f) || BOTH.has(f) || STROKE.has(f)) {
+      if (path) {
+        if (f !== O.endPath && !((FILL.has(f) || BOTH.has(f) && g.sw) && g.fw || STROKE.has(f) && g.sw)) add(path.b, path.kind);
+        if (willClip) g.clip = cut(g.clip, path.b);
+      }
+      willClip = false; path = null;
+    }
+    else if (f === O.shadingFill) add(g.clip, FIG.curved);
+    else if (f === O.paintImageXObject || f === O.paintInlineImageXObject || f === O.paintImageMaskXObject) unit(g.m);
+    else if (f === O.paintInlineImageXObjectGroup) for (const e of a[1]) unit(U.transform(g.m, e.transform));
+    else if (f === O.paintImageMaskXObjectGroup) for (const e of a[0]) unit(U.transform(g.m, e.transform));
+    else if (f === O.paintImageXObjectRepeat) for (let k = 0; k < a[3].length; k += 2) unit(U.transform(g.m, [a[1], 0, 0, a[2], a[3][k], a[3][k + 1]]));
+    else if (f === O.paintImageMaskXObjectRepeat) for (let k = 0; k < a[5].length; k += 2) unit(U.transform(g.m, [a[1], a[2], a[3], a[4], a[5][k], a[5][k + 1]]));
+  }
+  return [...out.values()].map(m => m.map(v => Math.round(v * 10) / 10));
+}
+
+// Marks that touch, or nearly touch, belong together.
+function clusters(marks) {
+  const c = FIG.cell, own = new Map(), up = marks.map((_, i) => i), top = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  marks.forEach((m, i) => {
+    for (let y = Math.floor(m[1] / c); y <= Math.floor(m[3] / c); y++) for (let x = Math.floor(m[0] / c); x <= Math.floor(m[2] / c); x++) {
+      const k = y * 4096 + x, o = own.get(k); if (o === undefined) own.set(k, i); else up[top(o)] = top(i);
+    }
+  });
+  for (const [k, i] of own) for (const d of [1, 4095, 4096, 4097]) { const o = own.get(k + d); if (o !== undefined) up[top(o)] = top(i); }
+  const by = new Map(); marks.forEach((m, i) => { const t = top(i); if (!by.has(t)) by.set(t, []); by.get(t).push(m); });
+  return [...by.values()];
+}
+const around = l => [Math.min(...l.map(b => b[0])), Math.min(...l.map(b => b[1])), Math.max(...l.map(b => b[2])), Math.max(...l.map(b => b[3]))];
+const lineBox = x => [x[1], x[2] - x[3] * 0.8, x[1] + x[4], x[2] + x[3] * 0.25];
+
+// Sets pg.i (figures as [x0, y0, x1, y1]) and pg.x (lines of text that are part of a figure) on every page.
+function findFigures(raw) {
+  const N = raw.length, hist = new Map(), seen = new Map();
+  for (const pg of raw) for (const L of pg.l) { const k = Math.round(L[3] * 2) / 2; hist.set(k, (hist.get(k) || 0) + L[0].length); }
+  let body = 10, best = -1; for (const [k, v] of hist) if (v > best) { best = v; body = k; }
+  const spot = m => m.slice(0, 5).map(v => Math.round(v / 3)).join();
+  for (const pg of raw) for (const k of new Set((pg.m || []).map(spot))) seen.set(k, (seen.get(k) || 0) + 1);
+  raw.forEach((pg, n) => {
+    const W = pg.w, H = pg.h, boxes = pg.l.map(lineBox), letters = pg.l.reduce((s, x) => s + x[0].length, 0);
+    let marks = (pg.m || []).filter(m => seen.get(spot(m)) < 3), figs = [];
+    delete pg.m; pg.i = []; pg.x = [];
+    const big = m => m[2] - m[0] >= W * 0.85 && m[3] - m[1] >= H * 0.85;
+    if (marks.some(m => m[4] === FIG.image && big(m)) && letters < 200) { if (n > 0) pg.i = [[0, 0, W, H]]; return; } // a picture that fills the page (page 1 is the cover)
+    marks = marks.filter(m => !big(m) && !(m[2] - m[0] < 3 && m[3] - m[1] > H * 0.6) && !(m[3] - m[1] < 3 && m[2] - m[0] > W * 0.6));
+    const within = (b, i) => { const l = boxes[i], x = (l[0] + l[2]) / 2, y = (l[1] + l[3]) / 2; return x > b[0] && x < b[2] && y > b[1] && y < b[3]; };
+    const over = (b, l) => l[2] > b[0] && l[0] < b[2];
+    const near = (b, re) => pg.l.some((x, i) => re.test(x[0]) && over(b, boxes[i]) && (boxes[i][1] >= b[3] - 4 && boxes[i][1] < b[3] + 40 || boxes[i][3] <= b[1] + 4 && boxes[i][3] > b[1] - 40));
+    const judge = (group, depth) => {
+      const b = around(group), w = b[2] - b[0], h = b[3] - b[1], area = w * h, count = k => group.reduce((s, m) => s + (m[4] === k ? m[5] : 0), 0);
+      if (w < 40 || h < 30 || area < 2500 || h < H * 0.1 && (b[3] < H * 0.12 || b[1] > H * 0.9)) return;
+      const inside = pg.l.filter((x, i) => within(b, i)), chars = inside.reduce((s, x) => s + x[0].length, 0), dense = chars / area * 1000;
+      const prose = inside.filter(x => x[0].length >= 35 && x[3] >= body * 0.85).length, img = count(FIG.image), cur = count(FIG.curved), str = count(FIG.straight);
+      const shown = group.filter(m => m[4] === FIG.image).reduce((s, m) => s + (m[2] - m[0]) * (m[3] - m[1]), 0) / area;
+      let ok = prose < 3;
+      if (img && (shown > 0.4 || !cur && !str)) ok = ok && !(dense > 6 && shown < 0.4);
+      else if (ok) {
+        const fig = near(b, CAPTION), tab = near(b, TABLECAP);
+        ok = w >= 60 && h >= 45 && (fig || cur >= 3 || str >= 8) && dense <= (tab && !fig ? 0 : cur >= 3 ? (fig ? 12 : 6) : fig ? 8 : 2);
+      }
+      if (ok) { figs.push({ b, drawn: cur + str >= 3 && shown < 0.6 }); return; }
+      if (cur >= 3 && !prose) odd.push(b);
+      if (depth > 2) return;
+      // a frame around text and a figure: look at what is inside the frame
+      const rest = group.filter(m => (m[2] - m[0]) * (m[3] - m[1]) < area * 0.6 && !(prose >= 3 && m[4] === FIG.straight && (m[2] - m[0] > w * 0.9 || m[3] - m[1] > h * 0.9)));
+      if (rest.length && rest.length < group.length) for (const c of clusters(rest)) judge(c, depth + 1);
+      else if (img && img < group.length) for (const c of clusters(group.filter(m => m[4] === FIG.image))) judge(c, 3);
+    };
+    // the parts of one drawing can stand a little apart
+    const odd = [], gap = (a, b, d) => a[0] - b[2] < d && b[0] - a[2] < d && a[1] - b[3] < d && b[1] - a[3] < d;
+    const art = c => c.some(m => m[4] === FIG.curved), parts = clusters(marks), prosy = b => pg.l.some((x, i) => x[0].length >= 35 && x[3] >= body * 0.85 && within(b, i));
+    if (parts.length <= 300) for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+      if (!art(parts[i]) && !art(parts[j])) continue;
+      const a = around(parts[i]), b = around(parts[j]);
+      if (gap(a, b, 14) && !prosy(around([a, b]))) { parts[i] = parts[i].concat(parts[j]); parts.splice(j, 1); i = -1; break; }
+    }
+    for (const c of parts) judge(c, 0);
+    for (let k = 0; k < odd.length; k++) { const f = figs.find(f => f.drawn && gap(f.b, odd[k], 30) && !prosy(around([f.b, odd[k]]))); if (f) { f.b = around([f.b, odd[k]]); odd.splice(k, 1); k = -1; } } // small parts next to a drawing
+    // names on the axes and parts of a drawing are often plain text next to it
+    for (const f of figs) if (f.drawn) {
+      const b = f.b, caps = pg.l.map((x, i) => i).filter(i => (CAPTION.test(pg.l[i][0]) || TABLECAP.test(pg.l[i][0])) && over(b, boxes[i]));
+      const below = Math.min(H, ...caps.filter(i => boxes[i][1] > (b[1] + b[3]) / 2).map(i => boxes[i][1])), above = Math.max(0, ...caps.filter(i => boxes[i][3] < (b[1] + b[3]) / 2).map(i => boxes[i][3]));
+      const mid = (b[0] + b[2]) / 2, foot = b[3], wide = b[2] - b[0], left = mode(pg.l.filter(x => x[0].length >= 35).map(x => x[1])) ?? 0;
+      const label = (l, i) => {
+        const t = pg.l[i][0]; if (caps.includes(i) || t.length > 60) return false;
+        return pg.l[i][3] <= body * 0.93 || t.length <= 6 && !/[.!?]$/.test(t) || /^[\d\s.,:%$€£°+−–-]+$/.test(t)
+          || l[1] > foot - 2 && l[3] < below + 2 && below - foot < 60 // between the drawing and its caption
+          || Math.abs((l[0] + l[2]) / 2 - mid) < wide * 0.06 && l[0] > left + 12 && !/[.!?:,;]$/.test(t); // a title in the middle
+      };
+      const labels = boxes.filter(label).concat(pg.r || []).filter(l => l[1] < below && l[3] > above);
+      for (let again = true, k = 0; again && k < 6; k++) {
+        again = false;
+        for (const l of labels) {
+          if (l[0] >= b[0] - 0.5 && l[1] >= b[1] - 0.5 && l[2] <= b[2] + 0.5 && l[3] <= b[3] + 0.5) continue;
+          if (l[0] < b[2] + 10 && l[2] > b[0] - 10 && l[1] < b[3] + 10 && l[3] > b[1] - 10) { b[0] = Math.min(b[0], l[0]); b[1] = Math.min(b[1], l[1]); b[2] = Math.max(b[2], l[2]); b[3] = Math.max(b[3], l[3]); again = true; }
+        }
+      }
+    }
+    // figures that ended up on top of each other become one
+    for (let i = 0; i < figs.length; i++) for (let j = 0; j < figs.length; j++) if (i !== j && figs[i] && figs[j]) { const a = figs[i].b, b = figs[j].b; if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) { figs[i].b = around([a, b]); figs.splice(j, 1); i = -1; break; } }
+    pg.i = figs.map(f => [Math.max(0, f.b[0] - 2), Math.max(0, f.b[1] - 2), Math.min(W, f.b[2] + 2), Math.min(H, f.b[3] + 2)].map(v => Math.round(v * 10) / 10)).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    pg.x = pg.l.map((_, i) => i).filter(i => pg.l[i][3] < body * 1.4 && pg.i.some(b => within(b, i)));
+  });
+  for (const pg of raw) delete pg.r;
+  return raw.reduce((s, pg) => s + pg.i.length, 0);
+}
+
+/* ---------- pictures ---------- */
+// The pictures of a book are kept as one block of bytes and a table: [start, length, width, height, width on screen, type, description].
+const PICS = { edge: 1600, bytes: 900000 };
+function picSize(u) {
+  const b = (i, n) => { let v = 0; for (let k = 0; k < n; k++) v = v * 256 + u[i + k]; return v; }, l = (i, n) => { let v = 0; for (let k = n - 1; k >= 0; k--) v = v * 256 + u[i + k]; return v; };
+  const at = (i, s) => s.split('').every((c, k) => u[i + k] === c.charCodeAt(0));
+  if (at(1, 'PNG')) return [b(16, 4), b(20, 4), 'image/png'];
+  if (at(0, 'GIF8')) return [l(6, 2), l(8, 2), 'image/gif'];
+  if (at(0, 'RIFF') && at(8, 'WEBP')) {
+    if (at(12, 'VP8X')) return [l(24, 3) + 1, l(27, 3) + 1, 'image/webp'];
+    if (at(12, 'VP8L')) return [(l(21, 2) & 0x3fff) + 1, (l(21, 4) >>> 14 & 0x3fff) + 1, 'image/webp'];
+    return [l(26, 2) & 0x3fff, l(28, 2) & 0x3fff, 'image/webp'];
+  }
+  if (u[0] === 0xff && u[1] === 0xd8) {
+    for (let i = 2; i + 9 < u.length;) {
+      if (u[i] !== 0xff) { i++; continue; }
+      const m = u[i + 1];
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [b(i + 7, 2), b(i + 5, 2), 'image/jpeg'];
+      if (m === 0xff) i++; else if (m === 0x01 || m >= 0xd0 && m <= 0xd9) i += 2; else i += 2 + b(i + 2, 2);
+    }
+    return null;
+  }
+  const tag = /<svg\b[^>]*>/i.exec(new TextDecoder().decode(u.subarray(0, 4000)));
+  if (tag) {
+    const num = n => { const m = new RegExp(`\\s${n}\\s*=\\s*["']\\s*([\\d.]+)\\s*(?:px|pt)?\\s*["']`, 'i').exec(tag[0]); return m ? Number(m[1]) : 0; }, v = /viewBox\s*=\s*["']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(tag[0]);
+    const w = v ? Number(v[1]) : num('width'), h = v ? Number(v[2]) : num('height');
+    if (w && h) return [Math.round(num('width') || w), Math.round((num('width') || w) * h / w), 'image/svg+xml'];
+  }
+  return null;
+}
+const canvasJpeg = c => new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+function picBox() {
+  const t = [], parts = []; let at = 0;
+  const add = (blob, w, h, show, alt = '') => { t.push([at, blob.size, w, h, show, blob.type, alt]); parts.push(blob); at += blob.size; return t.length - 1; };
+  return {
+    t, add, done: () => ({ t, b: new Blob(parts) }),
+    async file(u, alt) { // a picture file from an EPUB; very large ones are made smaller
+      const s = picSize(u); if (!s) return -1;
+      let [w, h, type] = s, blob = new Blob([u], { type }); const show = w;
+      if (w < 40 || h < 40) return -1; // icons and lines
+      if (!/svg|gif/.test(type) && (Math.max(w, h) > PICS.edge || blob.size > PICS.bytes)) {
+        try {
+          const im = await createImageBitmap(blob), k = Math.min(1, PICS.edge / Math.max(w, h)), c = document.createElement('canvas');
+          c.width = Math.round(w * k); c.height = Math.round(h * k);
+          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); im.close && im.close();
+          const small = await canvasJpeg(c); if (small && small.size < blob.size) { blob = small; w = c.width; h = c.height; }
+          c.width = c.height = 0;
+        } catch {}
+      }
+      return add(blob, w, h, show, alt);
+    },
+    async figure(page, [x0, y0, x1, y1], c) { // a part of a PDF page
+      const k = Math.min(3, 1500 / (x1 - x0), 1800 / (y1 - y0)); c.width = Math.ceil((x1 - x0) * k); c.height = Math.ceil((y1 - y0) * k);
+      const g = c.getContext('2d', { willReadFrequently: false }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: g, viewport: page.getViewport({ scale: k, offsetX: -x0 * k, offsetY: -y0 * k }), annotationMode: 0 }).promise;
+      const s = document.createElement('canvas'); s.width = s.height = 48; const q = s.getContext('2d'); q.drawImage(c, 0, 0, 48, 48);
+      const d = q.getImageData(0, 0, 48, 48).data; let lo = 255, hi = 0; for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (hi - lo < 3) return -1; // nothing to see
+      const blob = await canvasJpeg(c); return blob ? add(blob, c.width, c.height, Math.round((x1 - x0) * 1.6)) : -1;
+    },
+  };
 }
 
 /* ---------- smart clean-up: raw lines -> headings and paragraphs ---------- */
@@ -360,9 +594,10 @@ function clean(raw, o) {
   const keys = raw.map((pg, n) => ({ top: new Set(cand[n].top.map(i => keyOf(pg.l[i][0]))), bot: new Set(cand[n].bot.map(i => keyOf(pg.l[i][0]))) }));
   const glob = { top: new Map(), bot: new Map() };
   for (const k of keys) for (const z of ['top', 'bot']) for (const x of k[z]) glob[z].set(x, (glob[z].get(x) || 0) + 1);
-  const drop = raw.map(() => new Set());
+  const drop = raw.map(pg => new Set(pg.x || [])); // text that is part of a figure
   raw.forEach((pg, n) => {
     for (const z of ['top', 'bot']) for (const i of cand[n][z]) {
+      if (drop[n].has(i)) continue;
       const t = pg.l[i][0].trim();
       if (PN.test(t)) { if (o.pn) { drop[n].add(i); rep.pn++; } continue; }
       if (!o.hf || N < 3) continue;
@@ -378,9 +613,10 @@ function clean(raw, o) {
   const seen = new Set();
   for (const pg of raw) for (const L of pg.l) for (const w of L[0].toLowerCase().match(/[a-z]+(?:-[a-z]+)*/g) || []) seen.add(w);
   const joinHyphen = (a, b) => { const w1 = (a.match(/([A-Za-z]+)-$/) || [])[1] || '', w2 = (b.match(/^[a-z]+/) || [''])[0]; const lo = w1.toLowerCase(); return seen.has(lo + '-' + w2) && !seen.has(lo + w2) ? a + b : a.slice(0, -1) + b; };
-  const blocks = [];
-  let cur = null;
+  const blocks = [], early = [];
+  let cur = null, held = null;
   raw.forEach((pg, n) => {
+    const placed = [];
     let L = pg.l.filter((_, i) => !drop[n].has(i));
     if (o.fn && L.length > 3) { // footnotes: a run of small text at the bottom that starts with a marker
       const ord = L.map((_, i) => i).sort((a, b) => L[a][2] - L[b][2]);
@@ -407,26 +643,46 @@ function clean(raw, o) {
       if (x[3] >= body * 1.18 && t.length < 140) {
         if (cur && cur.k === 'h' && prev && prev[3] >= body * 1.18 && x[2] - prev[2] < x[3] * 2.2 && x[2] > prev[2]) cur.x += ' ' + t;
         else { cur = { k: 'h', p: n, x: t }; blocks.push(cur); }
-        prev = x; continue;
+        placed.push([x, cur, true]); prev = x; continue;
       }
       let np = !cur || cur.k !== 'p';
       if (!np) {
         if (!prev) np = endsSentence(cur.x) && /^[A-Z"“‘'(\d]/.test(t);
         else {
           const dy = x[2] - prev[2];
-          if (dy > lh * 1.5) np = true;
+          const split = /^[a-z]/.test(t) && !endsSentence(cur.x) && (pg.i || []).some(f => f[1] > prev[2] - body && f[3] < x[2] + 2); // a figure in the middle of a sentence
+          if (dy > lh * 1.5) np = !split;
           else if (dy < -lh) np = endsSentence(cur.x);
           else if (x[1] > left + body * 0.8 && x[1] < left + body * 5 && endsSentence(cur.x)) np = true;
           else if (prev[4] < full * 0.7 && endsSentence(cur.x)) np = true;
         }
       }
-      if (np) { cur = { k: 'p', p: n, x: t }; blocks.push(cur); }
+      // a figure's caption can stand between the two halves of a sentence; the sentence goes on after it
+      const capt = CAPTION.test(t) || TABLECAP.test(t);
+      if (capt && cur && cur.k === 'p' && !endsSentence(cur.x) && pg.i && (!prev || Math.abs(x[2] - prev[2]) > lh * 1.2)) { held = cur; np = true; }
+      else if (np && held) { if (/^[a-z]/.test(t)) { cur = held; np = false; } held = null; }
+      if (np) { cur = { k: 'p', p: n, x: t }; blocks.push(cur); placed.push([x, cur, true]); }
+      else placed.push([x, cur, false]);
+      if (np) {}
       else if (/[a-z]-$/.test(cur.x) && /^[a-z]/.test(t)) cur.x = joinHyphen(cur.x, t);
       else cur.x += ' ' + t;
       prev = x;
     }
+    // a figure goes before its caption, or else after the paragraph above it, or before the one below it
+    for (const f of pg.i || []) {
+      const mine = placed.filter(([x]) => x[1] < f[2] && x[1] + x[4] > f[0]), up = mine.filter(([x]) => x[2] <= f[1] + 4).pop(), down = up ? null : mine.find(([x]) => x[2] > f[3] - 4), pic = [f[4], n];
+      const name = mine.find(([x, , first]) => first && CAPTION.test(x[0]) && x[2] > f[3] - 4 && x[2] < f[3] + 45);
+      if (name) (name[1].pre ||= []).push(pic);
+      else if (up) (up[1].post ||= []).push(pic);
+      else if (down && down[2]) (down[1].pre ||= []).push(pic);
+      else if (down || cur) ((down ? down[1] : cur).post ||= []).push(pic);
+      else early.push(pic);
+    }
   });
-  return { blocks: blocks.filter(b => /[A-Za-z0-9]/.test(b.x)), rep, body };
+  if (early.length && blocks[0]) blocks[0].pre = [...early, ...(blocks[0].pre || [])];
+  const keep = [];
+  for (const b of blocks) if (/[A-Za-z0-9]/.test(b.x)) keep.push(b); else { const p = [...(b.pre || []), ...(b.post || [])], k = keep[keep.length - 1]; if (p.length && k) k.post = [...(k.post || []), ...p]; }
+  return { blocks: keep, rep, body };
 }
 
 /* ---------- EPUB books ---------- */
@@ -506,19 +762,23 @@ const noNotes = s => s.replace(/\s*\uE000[^\uE001]*\uE001(?=\s*[,.;:!?)]|["”�
 const unmark = s => s.replace(/\uE000/g, ' ').replace(/\uE001/g, '');
 
 // One page of the book -> blocks {k: 'h' | 'p', x, f: flags, lv: heading level, lk: share of the text that is links}
-function epubPage(body, path, out, anchors, refs) {
-  let buf = '', linked = 0, alt = '';
+function epubPage(body, path, out, anchors, refs, pics) {
+  let buf = '', linked = 0, alt = '', held = [];
+  const pic = (x, h) => { const src = pathOf(path, attrOf(x, 'src', 'xlink:href', 'href'))[0]; if (src) (h ? held : pics).push({ src, doc: path, alt: fix(attrOf(x, 'alt')), at: out.length + (hasText(unmark(buf)) ? 1 : 0) }); };
   const flush = c => {
     const raw = buf; buf = '';
     const links = linked; linked = 0;
     const h = c.h, a = alt; if (h) alt = '';
+    const mine = h ? held : []; if (h) held = [];
+    const show = () => { for (const p of mine) { p.at = out.length; pics.push(p); } }; // pictures in a heading come after it
     const lines = raw.split(BRK).map(fix).filter(x => hasText(unmark(x)));
     let x = lines.length > 1 && h && LABEL.test(lines[0]) ? lines[0].replace(/[.:]$/, '') + ': ' + lines.slice(1).join(' ') : lines.join(' ');
     if (!x && h && hasText(a)) x = fix(a); // a chapter title drawn as a picture
-    if (!x) return;
+    if (!x) return show();
     if (!hasText(noNotes(x))) x = fix(unmark(x)); // a line that is only a number, such as a chapter number that links back
     const isH = h && x.length < 200;
     out.push({ k: isH ? 'h' : 'p', x, f: c.note ? EP.note : 0, lv: isH ? h : 9, lk: links / Math.max(1, unmark(x).length) });
+    show();
   };
   const walk = (n, c) => {
     for (const x of n.childNodes) {
@@ -531,9 +791,9 @@ function epubPage(body, path, out, anchors, refs) {
       const cls = attrOf(x, 'class'), type = attrOf(x, 'epub:type') + ' ' + attrOf(x, 'role');
       if (/pagebreak/i.test(type) || PAGE_CLASS.test(cls) && x.textContent.trim().length <= 12) continue; // printed page numbers
       if (tag === 'br') { buf += BRK; continue; }
-      if (tag === 'img' || tag === 'image') { if (c.h) alt += ' ' + attrOf(x, 'alt'); continue; }
+      if (tag === 'img' || tag === 'image') { pic(x, c.h); if (c.h) alt += ' ' + attrOf(x, 'alt'); continue; }
       if (tag === 'math') { buf += attrOf(x, 'alttext') || x.textContent; continue; }
-      if (tag === 'svg') { if (c.h) alt += ' ' + allOf(x, 'title').map(t => t.textContent).join(' '); for (const t of allOf(x, 'text')) buf += ' ' + t.textContent; continue; }
+      if (tag === 'svg') { for (const t of allOf(x, 'image')) pic(t, c.h); if (c.h) alt += ' ' + allOf(x, 'title').map(t => t.textContent).join(' '); for (const t of allOf(x, 'text')) buf += ' ' + t.textContent; continue; }
       const d = Object.assign({}, c), t = x.textContent.trim();
       if (/^h[1-6]$/.test(tag)) d.h = Number(tag[1]);
       const noteBox = NOTE_TYPE.test(type.replace(/noteref/gi, '')) || block && NOTE_CLASS.test(cls);
@@ -608,7 +868,7 @@ function epubMajors(toc, total, title) {
   visit(top, top.length === 1);
 }
 
-function epubFinish(blocks, docs, anchors, refs, toc, title) {
+function epubFinish(blocks, docs, anchors, refs, toc, title, pics) {
   // 1. where every contents entry points: a block number, and how much text comes before it
   const sum = [0]; for (const b of blocks) sum.push(sum[sum.length - 1] + b.x.length);
   const met = new Set();
@@ -651,6 +911,12 @@ function epubFinish(blocks, docs, anchors, refs, toc, title) {
   // 3. notes that a note number in the text points to
   for (const r of refs) { const i = anchors.get(r), b = blocks[i]; if (b && b.k === 'p' && /^[[(]?(?:\d|[*†‡§¶])/.test(unmark(b.x).trim())) b.f |= EP.note; }
 
+  // pictures belong to the paragraph after them in the same file, or else to the one before
+  for (const p of pics) {
+    const [a, z] = docs.get(p.doc), next = blocks[p.at < z || a === z ? p.at : -1], b = next || blocks[z - 1];
+    if (b) (b[next ? 'pre' : 'post'] ||= []).push(p);
+  }
+
   // 4. put it together: new headings go in, "Chapter 1" + "The Beginning" become one heading
   const starts = new Set([...docs.values()].map(d => d[0])), out = [];
   blocks.forEach((b, i) => {
@@ -659,6 +925,7 @@ function epubFinish(blocks, docs, anchors, refs, toc, title) {
       const p = out[out.length - 1]; if (fresh && k === 0) x.doc = true;
       if (p && p.k === 'h' && x.k === 'h' && !x.doc && LABEL.test(p.x) && !LABEL.test(x.x) && !(x.e !== undefined && p.e !== undefined)) {
         p.x = p.x.replace(/[.:]$/, '') + ': ' + x.x; if (x.m) p.m = true; if (x.e !== undefined) { p.e = x.e; p.t = x.t; }
+        if (x.pre || x.post) p.post = [...(p.post || []), ...(x.pre || []), ...(x.post || [])];
       } else out.push(x);
     });
   });
@@ -686,8 +953,8 @@ function epubFinish(blocks, docs, anchors, refs, toc, title) {
 
 async function readEpub(file, step = () => {}) {
   const zip = await openZip(file);
-  const box = await zip.text('META-INF/container.xml');
-  let opf = box && attrOf(allOf(parseMarkup(box, 'application/xml'), 'rootfile')[0] || document.createElement('i'), 'full-path');
+  const top = await zip.text('META-INF/container.xml');
+  let opf = top && attrOf(allOf(parseMarkup(top, 'application/xml'), 'rootfile')[0] || document.createElement('i'), 'full-path');
   if (!opf || !zip.has(opf)) opf = zip.names.find(n => /\.opf$/i.test(n));
   if (!opf) throw new Error('This file is not an EPUB book.');
   const pack = parseMarkup(await zip.text(opf), 'application/xml');
@@ -703,11 +970,11 @@ async function readEpub(file, step = () => {}) {
   const text = name => (allOf(pack, name).map(x => fix(x.textContent)).filter(Boolean));
   const title = text('title')[0] || '', author = text('creator').slice(0, 3).join(', ');
 
-  const blocks = [], docs = new Map(), anchors = new Map(), refs = [];
+  const blocks = [], docs = new Map(), anchors = new Map(), refs = [], pics = [];
   for (let k = 0; k < spine.length; k++) {
     const it = spine[k]; if (docs.has(it.path)) continue;
     const from = blocks.length, t = await zip.text(it.path);
-    if (t) { const d = parseMarkup(t, 'application/xhtml+xml'); epubPage(allOf(d, 'body')[0] || d.documentElement, it.path, blocks, anchors, refs); }
+    if (t) { const d = parseMarkup(t, 'application/xhtml+xml'); epubPage(allOf(d, 'body')[0] || d.documentElement, it.path, blocks, anchors, refs, pics); }
     docs.set(it.path, [from, blocks.length]);
     if (k % 4 === 3 || k === spine.length - 1) { step((k + 1) / spine.length, `Part ${k + 1} of ${spine.length}`); await new Promise(r => setTimeout(r)); }
   }
@@ -719,7 +986,7 @@ async function readEpub(file, step = () => {}) {
     const sp = allOf(pack, 'spine')[0], ncx = items.get(sp ? attrOf(sp, 'toc') : '') || [...items.values()].find(i => /ncx/.test(i.type) || /\.ncx$/i.test(i.path));
     if (ncx && zip.has(ncx.path)) toc = epubToc(parseMarkup(await zip.text(ncx.path), 'application/xml'), ncx.path, false);
   }
-  const r = epubFinish(blocks, docs, anchors, refs, toc, title);
+  const r = epubFinish(blocks, docs, anchors, refs, toc, title, pics);
 
   // cover picture: named in the book, or the first picture of the first page
   let pic = [...items.values()].find(i => i.props.includes(' cover-image '));
@@ -730,20 +997,36 @@ async function readEpub(file, step = () => {}) {
     if (page) { const d = parseMarkup(await zip.text(page), 'application/xhtml+xml'), im = [...allOf(d, 'img'), ...allOf(d, 'image')][0], h = im && attrOf(im, 'src', 'xlink:href', 'href'); if (h) pic = { path: pathOf(page, h)[0] }; }
   }
   const art = pic && zip.has(pic.path) ? new Blob([await zip.bytes(pic.path)], { type: pic.type || (/\.svg$/i.test(pic.path) ? 'image/svg+xml' : '') }) : null;
-  return { title, author, art, pages: r.pages, blocks: r.blocks };
+
+  if (!set.pics) pics.length = 0;
+  // the pictures themselves, without the cover and without ornaments that come back again and again
+  const uses = new Map(), box = picBox(), got = new Map(), first = new Set(spine.slice(0, 2).map(i => i.path));
+  for (const p of pics) uses.set(p.src, (uses.get(p.src) || 0) + 1);
+  for (let k = 0; k < pics.length; k++) {
+    const p = pics[k];
+    if (uses.get(p.src) > 3 || pic && p.src === pic.path && first.has(p.doc) || !zip.has(p.src)) continue;
+    if (!got.has(p.src)) got.set(p.src, await zip.bytes(p.src).then(u => box.file(u, p.alt)).catch(() => -1));
+    if (got.get(p.src) >= 0) p.n = got.get(p.src);
+    if (k % 5 === 4) step((k + 1) / pics.length, `Picture ${k + 1} of ${pics.length}`);
+  }
+  for (const b of r.blocks) for (const s of ['pre', 'post']) if (b[s]) b[s] = b[s].filter(p => p.n !== undefined).map(p => p.n);
+  return { title, author, art, pages: r.pages, blocks: r.blocks, pics: box.t.length ? box.done() : null };
 }
 
-// Saved blocks -> what is read aloud with the current settings. Saved as [kind, page, text, flags, name in the contents list].
+// Saved blocks -> what is read aloud with the current settings.
+// Saved as [kind, page, text, flags, name in the contents list, pictures before it, pictures after it].
 function cleanEpub(raw, o) {
   const rep = { fn: 0, toc: 0 }, out = [];
-  for (const [k, p, t, f, n] of raw.b) {
+  for (const [k, p, t, f, n, a, z] of raw.b) {
     if (f & EP.list && o.toc) { rep.toc++; continue; }
     if (f & EP.note && o.fn) { rep.fn++; continue; }
     let x = t;
     if (o.fn) { rep.fn += (x.match(/\uE000/g) || []).length; x = noNotes(x); } else x = unmark(x);
     if (o.cite) x = x.replace(/\s?\[\d+(?:\s*[,–-]\s*\d+)*\]/g, '');
     x = fix(x);
-    if (hasText(x)) out.push({ k, p, x, n });
+    const at = l => l && l.length ? l.map(i => [i, p]) : undefined, last = out[out.length - 1];
+    if (hasText(x)) out.push({ k, p, x, n, pre: at(a), post: at(z) });
+    else if (last && (a || z)) last.post = [...(last.post || []), ...(at(a) || []), ...(at(z) || [])];
   }
   return { blocks: out, rep };
 }
@@ -1171,18 +1454,19 @@ au.addEventListener('play', () => { if (book && book.audio && !playing) { playin
 
 // Read the sentence timings that pdf2audiobook stores in the .m4b (lyrics tag) and the cover picture.
 async function readM4b(file) {
-  let o = 0, moov = null;
+  let o = 0, moov = null, pics = 0;
   while (o + 8 <= file.size) {
     const h = new DataView(await file.slice(o, o + 16).arrayBuffer());
     let sz = h.getUint32(0), hl = 8;
     const t = String.fromCharCode(h.getUint8(4), h.getUint8(5), h.getUint8(6), h.getUint8(7));
     if (sz === 1) { sz = Number(h.getBigUint64(8)); hl = 16; } else if (sz === 0) sz = file.size - o;
     if (sz < 8) break;
-    if (t === 'moov') { moov = new Uint8Array(await file.slice(o + hl, o + sz).arrayBuffer()); break; }
+    if (t === 'moov') moov = new Uint8Array(await file.slice(o + hl, o + sz).arrayBuffer());
+    else if (t === 'uuid' && new TextDecoder().decode(await file.slice(o + hl, o + hl + 16).arrayBuffer()) === 'KokoroReaderPics') pics = o + hl + 16; // where the pictures start
     o += sz;
   }
   if (!moov) return {};
-  const dv = new DataView(moov.buffer), out = {};
+  const dv = new DataView(moov.buffer), out = { pics };
   const walk = (s, e) => {
     for (let p = s; p + 8 <= e;) {
       const sz = dv.getUint32(p), t = String.fromCharCode(...moov.subarray(p + 4, p + 8));
@@ -1227,8 +1511,9 @@ async function importAudio(file) {
     const n = sync.blocks.reduce((k, b) => k + b[2].length, 0);
     try { await iput('files', 'audio:' + id, file.slice(0, file.size, 'audio/mp4')); }
     catch (e) { $('#busy').hidden = true; return sheet(`<h2>Not enough space</h2><p>The phone would not let the app keep this ${(file.size / 1e6).toFixed(0)} MB file. Free up some space and try again.</p><button class="pri" data-a="close">OK</button>`); }
-    await iput('raw', id, sync.blocks);
-    await iput('meta', id, { id, title: sync.title || file.name.replace(/\.m4[ab]$/i, ''), pages: sync.pages || 0, added: Date.now(), cover, audio: true, voice: sync.voice, dur: sync.duration || 0, n });
+    const pics = m.pics && Array.isArray(sync.pics) ? sync.pics : [];
+    await iput('raw', id, pics.length ? { v: 2, b: sync.blocks, pics, at: m.pics } : sync.blocks);
+    await iput('meta', id, { id, title: sync.title || file.name.replace(/\.m4[ab]$/i, ''), pages: sync.pages || 0, added: Date.now(), cover, audio: true, voice: sync.voice, dur: sync.duration || 0, n, pics: pics.length });
     $('#busy').hidden = true;
     await openBook(id);
     toast('Audiobook ready. It follows the text as it plays.');
@@ -1261,6 +1546,56 @@ function setMedia() {
 }
 
 /* ---------- reader ---------- */
+// Pictures near the screen are loaded, the others are let go again.
+let picSrc = null;
+// Pictures are saved one by one as plain bytes: Safari cannot keep Blobs in a private window. In an audiobook they are a part of the audio file.
+async function savePics(id, p) { for (let n = 0; n < p.t.length; n++) await iput('files', `pic:${id}:${n}`, await p.b.slice(p.t[n][0], p.t[n][0] + p.t[n][1]).arrayBuffer()); await iput('files', 'pics:' + id, p.t); }
+async function dropPics(id) { const t = await iget('files', 'pics:' + id); for (let n = 0; n < (t || []).length; n++) await idel('files', `pic:${id}:${n}`); await idel('files', 'pics:' + id); }
+async function picURL(n) {
+  const from = picSrc, [a, size, , , , type] = from.t[n], u = from.b ? from.b.slice(from.at + a, from.at + a + size, type) : await iget('files', `pic:${from.id}:${n}`);
+  return u && from === picSrc ? URL.createObjectURL(u instanceof Blob ? u : new Blob([u], { type })) : '';
+}
+const picEye = new IntersectionObserver(list => {
+  for (const e of list) {
+    const im = e.target.querySelector('img'), on = im.hasAttribute('src'); im.near = e.isIntersecting;
+    if (im.near && !on && picSrc) picURL(Number(e.target.dataset.n)).then(u => { if (u && im.near && im.isConnected && !im.hasAttribute('src')) im.src = u; else if (u) URL.revokeObjectURL(u); }, () => {});
+    else if (!im.near && on) { URL.revokeObjectURL(im.src); im.removeAttribute('src'); }
+  }
+}, { root: $('#scroll'), rootMargin: '150% 0px' });
+// Full screen: pinch or double-tap to zoom, drag to move, tap or swipe down to close.
+const PV = { k: 1, x: 0, y: 0, pts: new Map(), url: '' };
+function drawPic() { const m = 1 + (PV.k - 1) / 2, W = innerWidth, H = innerHeight; PV.x = Math.max(-W * (m - 0.5) , Math.min(W * (m - 0.5), PV.x)); PV.y = Math.max(-H * (m - 0.5), Math.min(H * (m - 0.5), PV.y)); $('#pv img').style.transform = `translate(${PV.x}px,${PV.y}px) scale(${PV.k})`; }
+async function openPic(n) {
+  PV.url = await picURL(n).catch(() => ''); if (!PV.url) return;
+  PV.k = 1; PV.x = PV.y = 0; PV.pts.clear();
+  const im = $('#pv img'); im.src = PV.url; { const [, , w, h] = picSrc.t[n]; im.style.width = `min(100vw,calc(100dvh*${(w / h).toFixed(4)}))`; im.style.aspectRatio = `${w}/${h}`; } im.alt = picSrc.t[n][6] || 'Picture'; $('#pv').hidden = false; drawPic();
+}
+function closePic() { if ($('#pv').hidden) return; $('#pv').hidden = true; $('#pv img').removeAttribute('src'); URL.revokeObjectURL(PV.url); }
+{
+  const pv = $('#pv'), mid = () => { const p = [...PV.pts.values()], x = p.reduce((s, q) => s + q[0], 0) / p.length, y = p.reduce((s, q) => s + q[1], 0) / p.length; return { x, y, d: p.length > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0 }; };
+  const zoom = (k, cx, cy) => { k = Math.max(1, Math.min(6, k)); const X = cx - innerWidth / 2, Y = cy - innerHeight / 2; PV.x = X - (X - PV.x) * k / PV.k; PV.y = Y - (Y - PV.y) * k / PV.k; PV.k = k; if (k === 1) PV.x = PV.y = 0; };
+  let last = null, moved = 0, tap = 0, timer = 0;
+  pv.addEventListener('pointerdown', e => { if (e.target.closest('.x')) return; try { pv.setPointerCapture(e.pointerId); } catch {} if (!PV.pts.size) moved = 0; PV.pts.set(e.pointerId, [e.clientX, e.clientY]); last = mid(); if (PV.pts.size > 1) moved = 99; });
+  pv.addEventListener('pointermove', e => {
+    if (!PV.pts.has(e.pointerId)) return;
+    PV.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    const m = mid(); moved += Math.abs(m.x - last.x) + Math.abs(m.y - last.y);
+    if (m.d && last.d) zoom(PV.k * m.d / last.d, m.x, m.y);
+    if (PV.k > 1 || m.d) { PV.x += m.x - last.x; PV.y += m.y - last.y; } else PV.y = Math.max(0, PV.y + m.y - last.y);
+    last = m; drawPic();
+  });
+  const up = e => {
+    if (!PV.pts.delete(e.pointerId)) return;
+    if (PV.pts.size) { last = mid(); return; }
+    if (PV.k === 1 && PV.y > 90 && e.type === 'pointerup') return closePic();
+    if (PV.k === 1) { PV.x = PV.y = 0; drawPic(); }
+    if (moved > 8 || e.type !== 'pointerup') return;
+    clearTimeout(timer);
+    if (e.timeStamp - tap < 300) { tap = 0; zoom(PV.k > 1 ? 1 : 2.5, e.clientX, e.clientY); drawPic(); }
+    else { tap = e.timeStamp; if (PV.k === 1) timer = setTimeout(closePic, 310); }
+  };
+  pv.addEventListener('pointerup', up); pv.addEventListener('pointercancel', up);
+}
 let markEl = null, spans = [], doneTo = 0, heads = [], seeking = false;
 // Keep the sentence being read in the upper part of the screen (about a fifth of the way down).
 const READ_LINE = 0.2;
@@ -1314,23 +1649,30 @@ function build() {
   else { const r = book.epub ? cleanEpub(book.raw, set) : clean(book.raw, set); blocks = r.blocks; rep = r.rep; }
   B = []; S = []; heads = [];
   let h = -1;
+  const addPics = l => { for (const [n, p] of l || []) if (set.pics && picSrc && picSrc.t[n]) B.push({ k: 'i', p, s: [], n }); };
   const addBlock = (k, p, texts, times, name) => {
     if (k === 'h') { heads.push(name || texts.join(' ')); h = heads.length - 1; }
     const bi = B.length, ids = [];
     texts.forEach((t, j) => { ids.push(S.length); S.push({ t, b: bi, p, h, a: times ? times[j] : 0 }); });
     if (ids.length) B.push({ k, p, s: ids });
   };
-  if (book.audio) for (const [k, p, ss] of book.raw) addBlock(k, p - 1, ss.map(x => x[0]), ss.map(x => x[1]));
-  else for (const b of blocks) addBlock(b.k, b.p, split(b.x), null, b.n);
+  if (book.audio) {
+    const at = new Map(); // pictures by the block they belong to: [block, 0 before or 1 after, page, ...]
+    if (picSrc) book.raw.pics.forEach((q, n) => { const k = q[0] * 2 + q[1]; if (!at.has(k)) at.set(k, []); at.get(k).push([n, q[2] - 1]); });
+    (book.raw.b || book.raw).forEach(([k, p, ss], j) => { addPics(at.get(j * 2)); addBlock(k, p - 1, ss.map(x => x[0]), ss.map(x => x[1])); addPics(at.get(j * 2 + 1)); });
+  } else for (const b of blocks) { addPics(b.pre); addBlock(b.k, b.p, split(b.x), null, b.n); addPics(b.post); }
   restLeft = new Array(S.length); let acc = 0;
   for (let i = S.length - 1; i >= 0; i--) { acc += S[i].t.length; restLeft[i] = acc; }
   let html = '', lastP = -1;
   for (const b of B) {
     if (b.p !== lastP) { if (lastP >= 0) html += '</section>'; html += `<section class="pg" data-p="${b.p}">${book.sample || book.epub ? '' : `<div class="pn">Page ${b.p + 1}</div>`}`; lastP = b.p; }
+    if (b.k === 'i') { const [, , w, hh, show, , alt] = picSrc.t[b.n]; html += `<figure class="fig" data-n="${b.n}" style="width:min(100%,${show}px,calc(${(w / hh).toFixed(4)}*72vh))"><button data-a="pic" data-n="${b.n}" style="aspect-ratio:${w}/${hh}" aria-label="${esc(alt || 'Picture')}. Tap to make it bigger"><img alt="" decoding="async"></button></figure>`; continue; }
     const tag = b.k === 'h' ? 'h2' : 'p';
     html += `<${tag}>` + b.s.map(i => `<span class="s" data-i="${i}"><span>${esc(S[i].t)}</span></span>`).join(' ') + `</${tag}>`;
   }
+  for (const im of $('#text').querySelectorAll('.fig img[src]')) URL.revokeObjectURL(im.src);
   $('#text').innerHTML = html + (lastP >= 0 ? '</section>' : '');
+  picEye.disconnect(); for (const f of $('#text').querySelectorAll('.fig')) picEye.observe(f);
   spans = Array.from($('#text').querySelectorAll('.s')); doneTo = 0; markEl = null;
   if (book.sample) SAMPLE.n = S.length;
   if (book.id !== 'sample' && !book.n) { book.n = S.length; iget('meta', book.id).then(m => { if (m) { m.n = S.length; iput('meta', book.id, m); } }); }
@@ -1354,6 +1696,9 @@ async function openBook(id) {
     if (book.audio) { book.blob = await iget('files', 'audio:' + id); if (!book.blob) { toast('The audio for this book is missing. Import it again.'); return showLib(); } }
     m.opened = Date.now(); iput('meta', id, m);
   }
+  picSrc = null;
+  if (book.audio && book.raw.pics) picSrc = { t: book.raw.pics.map(q => q.slice(3)), b: book.blob, at: book.raw.at };
+  else if (book.pics) { const t = await iget('files', 'pics:' + id); if (t) picSrc = { t, id }; }
   LS.set('kr.last', id); LS.set('kr.view', 'reader');
   $('#rtitle').textContent = book.title;
   $('#lib').hidden = true; $('#rd').hidden = false;
@@ -1472,7 +1817,8 @@ function settingsSheet() {
     ${voices}
     <h4>Speed and text</h4><div class="list">
       <div class="rng"><button data-a="spdstep" data-v="-0.05" aria-label="Slower"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 3v2"/></svg></button><input id="spd" type="range" min="0.6" max="2" step="0.05" value="${set.speed}" aria-label="Reading speed"><b id="spdv">${set.speed.toFixed(2)}×</b></div>
-      <div class="rng"><button data-a="fs" data-v="-1" aria-label="Smaller text" style="font:14px var(--rf)">A</button><input id="fsr" type="range" min="15" max="28" step="1" value="${set.fs}" aria-label="Text size"><button data-a="fs" data-v="1" aria-label="Larger text" style="font:22px var(--rf);width:48px">A</button></div></div>
+      <div class="rng"><button data-a="fs" data-v="-1" aria-label="Smaller text" style="font:14px var(--rf)">A</button><input id="fsr" type="range" min="15" max="28" step="1" value="${set.fs}" aria-label="Text size"><button data-a="fs" data-v="1" aria-label="Larger text" style="font:22px var(--rf);width:48px">A</button></div>
+      ${tog('opt-pics', 'Show pictures', !set.pics ? 'New books are added without pictures while this is off' : book && book.pics ? `${book.pics} ${book.pics === 1 ? 'picture' : 'pictures'} in this book` : 'Photos, drawings and charts, at their place in the text')}</div>
     ${aud ? '' : `<h4>Clean-up</h4><div class="list">
       ${epub ? tog('opt-toc', 'Skip contents and index', cnt(rep && rep.toc, 'lines')) : `${tog('opt-hf', 'Skip headers and footers', cnt(rep && rep.hf, 'lines') || 'Book and chapter titles repeated on every page')}
       ${tog('opt-pn', 'Skip page numbers', cnt(rep && rep.pn, 'page numbers') || 'Numbers at the top or bottom of pages')}`}
@@ -1541,9 +1887,10 @@ async function importEpub(file) {
     $('#busy').hidden = true;
     if (chars < 200) return sheet(`<h2>No text to read</h2><p>This EPUB seems to hold only pictures of pages, so there is nothing the voice can read.</p><button class="pri" data-a="close">OK</button>`);
     const id = 'b' + Date.now().toString(36);
-    await iput('raw', id, { v: 1, b: r.blocks.map(b => [b.k, b.p, b.x, b.f, b.name]) });
-    await iput('meta', id, { id, title: r.title || file.name.replace(/\.epub$/i, '').replace(/_+/g, ' '), author: r.author, pages: r.pages, added: Date.now(), cover, chars, epub: true });
-    log(`imported an EPUB: ${r.blocks.length} paragraphs and headings, ${chars} letters`);
+    if (r.pics) await savePics(id, r.pics);
+    await iput('raw', id, { v: 1, b: r.blocks.map(b => [b.k, b.p, b.x, b.f, b.name, ...((b.pre || b.post || []).length || (b.post || []).length ? [b.pre || [], b.post || []] : [])]) });
+    await iput('meta', id, { id, title: r.title || file.name.replace(/\.epub$/i, '').replace(/_+/g, ' '), author: r.author, pages: r.pages, added: Date.now(), cover, chars, epub: true, pics: r.pics ? r.pics.t.length : 0 });
+    log(`imported an EPUB: ${r.blocks.length} paragraphs and headings, ${chars} letters, ${r.pics ? r.pics.t.length : 0} pictures`);
     await openBook(id);
     if (rep && (rep.fn || rep.toc)) toast(`Skipped: ${[rep.fn ? `${rep.fn} notes and note numbers` : '', rep.toc ? `${rep.toc} contents and index lines` : ''].filter(Boolean).join(', ')}. You can change this in Settings.`, 4200);
   } catch (e) {
@@ -1569,21 +1916,40 @@ async function importPdf(file) {
       await p1.render({ canvasContext: g, viewport: vp }).promise;
       cover = c.toDataURL('image/jpeg', 0.75);
     } catch {}
-    const raw = []; let chars = 0;
+    const raw = []; let chars = 0, scans = 0;
     for (let n = 1; n <= N; n++) {
       const pg = await pdf.getPage(n), vp = pg.getViewport({ scale: 1 });
       const tc = await pg.getTextContent();
       const r = linesOf(tc.items, vp); raw.push(r);
-      for (const l of r.l) chars += l[0].length;
+      const before = chars; for (const l of r.l) chars += l[0].length;
+      if (scans < 5) { // after five scanned pages in a row the rest is scanned too, and the pages themselves are the pictures
+        try { r.m = await marksOf(pg, vp); } catch (e) { log('pictures on page ' + n + ': ' + ((e && e.message) || e)); }
+        scans = chars - before > 200 && (r.m || []).some(m => m[4] === FIG.image && m[2] - m[0] > r.w * 0.85 && m[3] - m[1] > r.h * 0.85) ? scans + 1 : 0;
+      }
       if (n % 3 === 0 || n === N) busy('Reading the text', n / N, `Page ${n} of ${N}`);
       pg.cleanup();
     }
+    const readable = chars >= N * 25, box = picBox();
+    if (readable) {
+      const all = findFigures(raw), c = document.createElement('canvas'); let done = 0;
+      for (let n = 0; n < N; n++) if (raw[n].i.length) {
+        const pg = await pdf.getPage(n + 1), keep = [];
+        for (const f of set.pics ? raw[n].i : []) {
+          busy('Keeping the pictures', done / all, `Picture ${++done} of ${all}`);
+          try { const k = await box.figure(pg, f, c); if (k >= 0) keep.push([...f, k]); } catch (e) { log('picture on page ' + (n + 1) + ': ' + ((e && e.message) || e)); }
+        }
+        raw[n].i = keep; pg.cleanup();
+      }
+      c.width = c.height = 0;
+    }
     pdf.destroy();
     $('#busy').hidden = true;
-    if (chars < N * 25) return sheet(`<h2>No text to read</h2><p>This PDF looks like scanned pages, which are pictures of text, so there is nothing the voice can read. Try a PDF where you can select and copy the words.</p><button class="pri" data-a="close">OK</button>`);
+    if (!readable) return sheet(`<h2>No text to read</h2><p>This PDF looks like scanned pages, which are pictures of text, so there is nothing the voice can read. Try a PDF where you can select and copy the words.</p><button class="pri" data-a="close">OK</button>`);
     const id = 'b' + Date.now().toString(36);
+    if (box.t.length) await savePics(id, box.done());
     await iput('raw', id, raw);
-    await iput('meta', id, { id, title, pages: N, added: Date.now(), cover, chars });
+    await iput('meta', id, { id, title, pages: N, added: Date.now(), cover, chars, pics: box.t.length });
+    log(`imported a PDF: ${N} pages, ${chars} letters, ${box.t.length} pictures`);
     await openBook(id);
     if (rep && (rep.hf + rep.pn + rep.fn)) toast(`Cleaned up: ${rep.hf} header and footer lines, ${rep.pn} page numbers, ${rep.fn} footnote lines.`, 4200);
   } catch (e) {
@@ -1634,13 +2000,15 @@ const ACT = {
   filt: a => { filt = a.dataset.v; LS.set('kr.filt', filt); drawLibrary(); },
   allv: () => { allVoices = !allVoices; settingsSheet(); },
   spdstep: a => { set.speed = Math.round(Math.max(0.6, Math.min(2, set.speed + Number(a.dataset.v))) * 100) / 100; saveSet(); drawLabels(); drawPos(); speedChanged(); const r = $('#spd'); if (r) { r.value = set.speed; $('#spdv').textContent = set.speed.toFixed(2) + '×'; } },
+  pic: a => openPic(Number(a.dataset.n)),
+  picx: () => closePic(),
   bmk: () => toggleBookmark(),
   bmgo: a => { const b = bookmarks()[Number(a.dataset.k)]; if (b) { closeSheet(); jump(bmIndex(b)); } },
   bmdel: a => { const list = bookmarks(); list.splice(Number(a.dataset.k), 1); LS.set(bmKey(book.id), list); tocSheet(); drawNP(); },
   sleep: () => sleepSheet(),
   slpset: a => { const v = Number(a.dataset.v); if (!v) SLEEP.mode = 0; else if (v < 0) { SLEEP.mode = 2; SLEEP.chap = S[cur] ? S[cur].h : -1; } else { SLEEP.mode = 1; SLEEP.min = v; SLEEP.until = Date.now() + v * 60000; } closeSheet(); drawSleep(); toast(v ? (v < 0 ? 'Playback will pause at the end of this chapter.' : `Playback will pause in ${v} minutes.`) : 'Sleep timer off.'); },
   restart: a => { LS.del(posKey(a.dataset.id)); closeSheet(); openBook(a.dataset.id); },
-  del: async a => { const id = a.dataset.id; await idel('meta', id); await idel('raw', id); await idel('files', 'audio:' + id); LS.del(posKey(id)); LS.del(bmKey(id)); if (LS.get('kr.last', '') === id) LS.del('kr.last'); closeSheet(); drawLibrary(); toast('Removed from your library.'); },
+  del: async a => { const id = a.dataset.id; await idel('meta', id); await idel('raw', id); await idel('files', 'audio:' + id); await dropPics(id); LS.del(posKey(id)); LS.del(bmKey(id)); if (LS.get('kr.last', '') === id) LS.del('kr.last'); closeSheet(); drawLibrary(); toast('Removed from your library.'); },
 };
 document.addEventListener('click', e => {
   const s = e.target.closest('.s');
@@ -1663,6 +2031,7 @@ document.addEventListener('change', e => {
   if (t.id === 'seek') { seeking = false; jump(Number(t.value)); }
   if (t.id && t.id.startsWith('opt-')) {
     set[t.id.slice(4)] = t.checked; saveSet();
+    if (t.id === 'opt-pics') { if (book) { build(); mark(cur, false); } settingsSheet(); return; } // the sentences stay the same, so the voice plays on
     if (book && !book.sample) { const snip = S[cur] && S[cur].t.slice(0, 60); const was = playing; stop(); resetAudio(); build(); const k = S.findIndex(s => s.t.startsWith(snip)); cur = k >= 0 ? k : Math.min(cur, S.length - 1); mark(cur); savePos(); settingsSheet(); if (was) play(); }
   }
 });
@@ -1673,7 +2042,7 @@ document.addEventListener('keydown', e => {
   if ($('#rd').hidden || e.target.closest('input,textarea')) return;
   if (e.key === ' ') { e.preventDefault(); playing ? stop() : play(); }
   else if (e.key === 'ArrowRight') jump(cur + 1); else if (e.key === 'ArrowLeft') jump(cur - 1);
-  else if (e.key === 'Escape') { if (!$('#sheet').hidden) closeSheet(); else closeNP(); }
+  else if (e.key === 'Escape') { if (!$('#pv').hidden) closePic(); else if (!$('#sheet').hidden) closeSheet(); else closeNP(); }
 });
 addEventListener('pagehide', savePos);
 document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
@@ -1686,7 +2055,7 @@ try {
   if ('serviceWorker' in navigator && NOSW) { navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())); caches.keys().then(ks => ks.forEach(k => caches.delete(k))); log('offline mode turned off for testing (?nosw)'); }
   else if ('serviceWorker' in navigator && !/(^|\.)claude(usercontent)?\.(ai|com)$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').then(() => log('offline mode on'), e => log('offline mode could not start: ' + e.message));
 } catch {}
-window.KR_TEST = { get cur() { return cur; }, get playing() { return playing; }, get waiting() { return waiting; }, get clips() { return cache.size; }, get rtf() { return eng.rtf; }, SLEEP, readEpub };
+window.KR_TEST = { get cur() { return cur; }, get playing() { return playing; }, get waiting() { return waiting; }, get clips() { return cache.size; }, get rtf() { return eng.rtf; }, SLEEP, readEpub, get blocks() { return B; }, get said() { return S; }, get pics() { return picSrc; }, get book() { return book; } };
 log(`opened · ${navigator.userAgent} · ${navigator.hardwareConcurrency || '?'} cores · secure context ${window.isSecureContext}`);
 drawLabels();
 setInterval(() => { if (SLEEP.mode === 1) { checkSleep(); if (!$('#np').hidden) drawSleep(); } }, 1000);

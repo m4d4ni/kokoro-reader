@@ -48,19 +48,23 @@ header. Keep this format: it works on both hosts. To rebuild, wrap the raw bytes
 
 ## How the app works (`index.html`)
 
-Script sections, in order: helpers, storage, settings, sample book, PDF extraction, clean-up,
-EPUB books, sentences, library, voice engine, playback queue, iPhone voice fallback, transport, audiobooks,
+Script sections, in order: helpers, storage, settings, sample book, PDF extraction, figures in a PDF,
+pictures, clean-up, EPUB books, sentences, library, voice engine, playback queue, iPhone voice fallback, transport, audiobooks,
 reader, now playing, bookmarks, sleep timer, sheets, import, events, boot. The whole script sits
-in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `waiting` and `SLEEP` for tests only.
+in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `blocks`, `said`,
+`pics` and more for tests only.
 
 **Storage (keep keys and shapes compatible, people have data saved):**
 - IndexedDB `kokoro-reader` v1, stores `meta`, `raw`, `files` (with in-memory fallback).
-  - `meta[id]`: `{id, title, pages, added, opened?, cover (JPEG data URL), chars, n (sentences), audio?, voice?, dur?, epub?, author?}`
-  - `raw[id]`: PDF books: per page `{w, h, l: [[text, x, yFromTop, fontSize, width], ...]}`.
-    EPUB books: `{v: 1, b: [[kind, page, text, flags, name], ...]}` (flags 1 note, 2 contents or index;
-    U+E000 to U+E001 in the text wrap a note number). Audiobooks: the sync `blocks` array (below).
+  - `meta[id]`: `{id, title, pages, added, opened?, cover (JPEG data URL), chars, n (sentences), audio?, voice?, dur?, epub?, author?, pics? (how many)}`
+  - `raw[id]`: PDF books: per page `{w, h, l: [[text, x, yFromTop, fontSize, width], ...], i?, x?}`
+    (`i` figures as `[x0, y0, x1, y1, picture]`, `x` numbers of the lines that belong to a figure and are not read).
+    EPUB books: `{v: 1, b: [[kind, page, text, flags, name, before?, after?], ...]}` (`before` and `after`: picture numbers; flags 1 note, 2 contents or index;
+    U+E000 to U+E001 in the text wrap a note number). Audiobooks: the sync `blocks` array (below), or with
+    pictures `{v: 2, b: blocks, pics, at}` (`at`: where the pictures start in the audio file).
   - `files`: `model:kokoro-int8-v2` (ArrayBuffer, exactly 92,361,271 bytes), `voice:<id>` (ArrayBuffer),
-    `audio:<bookId>` (Blob). Older versions saved the model as a Blob under `model:kokoro-int8-v1`;
+    `audio:<bookId>` (Blob), `pics:<bookId>` (table of pictures) and
+    `pic:<bookId>:<n>` (ArrayBuffer each; not Blobs, which Safari cannot keep in a private window). Older versions saved the model as a Blob under `model:kokoro-int8-v1`;
     `storedModel()` moves a good one over and deletes the old key.
   - Model safety (added after an iPhone "protobuf parsing failed" error): `fetchModel()` writes the
     four parts straight into one buffer with `cache: 'no-store'` and throws if any part is cut off;
@@ -89,6 +93,21 @@ exist in an EPUB, so one page is about 1,800 letters. DRM books are refused with
 run `KR_TEST.readEpub(file)` and `read_epub(path)` on the same books and compare the blocks; they matched on
 all of the IDPF sample books (github.com/IDPF/epub3-samples, release 20230704) and on hand-made EPUB 2 files.
 
+**Pictures (added 2026-12-25):** shown at their place in the text, never read aloud. Switch: Show pictures
+(`set.pics`; books added while it is off are saved without pictures). Books added before this have none until added again.
+- Table row: `[start, length, width, height, width on screen, type, description]` (`picBox()`; the reader uses
+  `picSrc`: `{t, id}`, or `{t, b, at}` for an audiobook, whose pictures stay inside the audio file). In `B` a picture is `{k: 'i', n}` without sentences, so sentence numbers do not change.
+- EPUB: `epubPage()` notes every image; `epubFinish()` ties it to the paragraph after it in the same file, or the one before.
+  Left out: the cover, anything under 40 px, files used more than 3 times (ornaments), drawings made of inline SVG shapes.
+- PDF: `marksOf()` lists what pdf.js paints (images, paths, clips) and `findFigures()` groups marks that touch and decides
+  what is a figure: not page backgrounds, scans, marks at the same spot on 3 or more pages, tables or boxes with running text.
+  Axis names and labels next to a drawing are added to it. Text inside a figure is not read (`pg.x`), even with pictures off.
+  The area is then drawn from the page. `clean()` puts it before its caption, else after the paragraph above it.
+  pdf.js 3.11 does not count curves in a path's own box, so `marksOf()` measures paths itself.
+- **The converter has the same rules in Python (`marks_reader`, `find_figures`, `Pictures`). Change both together**, then compare
+  `KR_TEST.book.raw` with `extract()` on a few PDFs: the boxes matched within a few points on 7 test files.
+- Reader: `picEye` (IntersectionObserver) loads pictures near the screen and lets the others go. `#pv` is the full-screen view.
+
 **Playback (Kokoro):** each sentence becomes a WAV blob played by one `HTMLAudioElement`. `pump()`
 keeps up to `AHEAD = 6` sentences in flight across the workers. `epoch` invalidates cached audio
 when voice or speed change. iOS needs the first `play()` inside a tap, so `play()` starts a
@@ -99,6 +118,9 @@ the iPhone's `speechSynthesis`.
 (cover). The whole book plays from one audio element; `audSync()` maps `currentTime` to the
 sentence. Sync JSON written by the converter:
 `{kokoroReader: 1, title, author, voice, pages, duration (ms), blocks: [[kind "h"|"p", page (1-based), [[sentence, startMs], ...]], ...]}`
+With pictures it also has `pics: [[block, 0 before it or 1 after it, page, start, length, width, height, width on screen, type,
+description], ...]`; the picture bytes are in a last top-level box `uuid` named `KokoroReaderPics`, which other players skip.
+An app that edits the file's tags may drop that box; the book then plays without pictures.
 
 **Reading position:** `toReading()` keeps the current sentence at `READ_LINE = 0.2` of the
 scroll area height (near the top, as the owner asked). Off-screen pages only have estimated heights
@@ -135,7 +157,7 @@ The design demo is a Claude Design canvas: https://claude.ai/artifact/QLGsGoE2xs
 
 Run with uv (inline script metadata, Python 3.13): `uv run tools/pdf2audiobook.py "Book.pdf"`.
 Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310` (PDF),
-`--chapters 3-14`, `--engine kokoro|fish`,
+`--chapters 3-14`, `--no-pictures`, `--engine kokoro|fish`,
 `--ref-audio` + `--ref-text`, `--keep-headers/--keep-page-numbers/--keep-footnotes/--keep-citations`,
 `--list-voices`, `--bitrate`.
 

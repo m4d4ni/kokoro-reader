@@ -26,10 +26,15 @@ Two voice engines, both running fully on your Mac:
     uv run pdf2audiobook.py "My Book.pdf" --engine fish --batch 16 # fastest, needs about 11 GB of memory
     uv run pdf2audiobook.py "My Book.pdf" --voice bm_george --speed 1.1 --pages 7-312
     uv run pdf2audiobook.py "My Book.epub" --chapters 3-14        # EPUB: leave out the first pages
+    uv run pdf2audiobook.py "My Book.epub" --no-pictures          # leave the pictures out
     uv run pdf2audiobook.py --list-voices
 
 An EPUB already holds clean text with real chapters, so prefer it when you have both. Contents lists, indexes
 and notes are left out. Books with copy protection (DRM) cannot be read.
+
+Pictures are kept: they show at their place in the text when you play the file in Kokoro Reader. Nothing in them
+is read aloud, and other players ignore them. In a PDF the figures have to be found on the page, so now and then
+one is missed. Use --no-pictures to leave them all out.
 
 For a PDF, the clean-up removes running headers and footers, page numbers, footnotes and citation marks,
 rejoins words split across lines and rebuilds paragraphs. Chapters come from the book's headings.
@@ -124,25 +129,31 @@ def parse_pages(spec: str | None, n: int) -> set[int]:
 
 # ----------------------------------------------------------------------------- PDF -> lines
 # A line is [text, x, y_baseline_from_top, font_size, width]
-def extract(pdf_path: Path, pages: str | None):
+def extract(pdf_path: Path, pages: str | None, pics):
     import pymupdf
 
     doc = pymupdf.open(pdf_path)
     if doc.needs_pass:
         sys.exit("This PDF is protected with a password.")
     keep = parse_pages(pages, doc.page_count)
-    raw, chars = [], 0
+    raw, chars, scans = [], 0, 0
+    try:
+        read_marks = marks_reader()
+    except Exception as e:  # a PyMuPDF version with other inner parts
+        log(f"  Note: figures cannot be found with this version of PyMuPDF ({e}).")
+        read_marks = None
     for n, page in enumerate(doc):
         if n not in keep:
             continue
         d = page.get_text("dict")
-        lines = []
+        lines, side, before = [], [], chars
         for block in d["blocks"]:
             if block.get("type") != 0:
                 continue
             for ln in block["lines"]:
                 dx, dy = ln["dir"]
-                if abs(dy) > 0.3 * abs(dx):  # rotated or vertical text
+                if abs(dy) > 0.3 * abs(dx):  # rotated or vertical text, such as the name of a chart's axis
+                    side.append(tuple(ln["bbox"]))
                     continue
                 spans = [s for s in ln["spans"] if s["text"]]
                 if not spans:
@@ -161,7 +172,15 @@ def extract(pdf_path: Path, pages: str | None):
                     x0, _, x1, _ = ln["bbox"]
                     lines.append([text, round(x0), round(main["origin"][1], 1), round(size, 1), round(x1 - x0)])
                     chars += len(text)
-        raw.append({"n": n, "w": page.rect.width, "h": page.rect.height, "l": lines})
+        W, H, marks = page.rect.width, page.rect.height, []
+        if read_marks and scans < 5:  # after five scanned pages in a row the rest is scanned too, and the pages themselves are the pictures
+            try:
+                marks = read_marks(page)
+            except Exception as e:
+                log(f"  Note: the figures on page {n + 1} could not be read ({e}).")
+            scan = chars - before > 200 and any(m[4] == IMAGE and m[2] - m[0] > W * 0.85 and m[3] - m[1] > H * 0.85 for m in marks)
+            scans = scans + 1 if scan else 0
+        raw.append({"n": n, "w": W, "h": H, "l": lines, "m": marks, "r": side})
     meta = doc.metadata or {}
     cover = None
     try:
@@ -169,10 +188,398 @@ def extract(pdf_path: Path, pages: str | None):
         cover = pix.tobytes("jpeg")
     except Exception:
         pass
-    doc.close()
     if chars < max(1, len(raw)) * 25:
         sys.exit("No text found. This PDF looks like scanned pages (pictures of text). Run it through OCR first.")
+    find_figures(raw)
+    for pg in raw:
+        keep = []
+        for b in pg["i"] if pics else []:
+            try:
+                k = pics.figure(doc[pg["n"]], b)
+            except Exception as e:
+                log(f"  Note: a picture on page {pg['n'] + 1} could not be kept ({e}).")
+                k = -1
+            if k >= 0:
+                keep.append([*b, k])
+        pg["i"] = keep
+    doc.close()
     return raw, meta, cover
+
+
+# ----------------------------------------------------------------------------- figures in a PDF
+# A PDF does not say what is a figure, so the photos, drawings and charts are found from what is painted on the page.
+# Left out: page backgrounds, repeated logos, ornaments, tables and boxes around text. index.html has the same
+# rules in JavaScript; keep the two in step.
+STRAIGHT, CURVED, IMAGE, CELL = 0, 1, 2, 4  # kinds of mark, and the grid size in points
+CAPTION = re.compile(r"(?:figure|fig\.?|chart|diagram|graph|map|photo(?:graph)?|plate|illustration|exhibit)\s*[\divxlc]", re.I)
+TABLECAP = re.compile(r"table\s*[\divxlc]", re.I)
+
+
+def marks_reader():
+    """Returns a function: page -> everything painted on it, as [x0, y0, x1, y1, kind, count] in points from the top left."""
+    import pymupdf
+    from pymupdf import mupdf as M
+
+    class Shape(M.FzPathWalker2):
+        """Does a path have curves or slanted lines?"""
+
+        def __init__(self):
+            super().__init__()
+            self.use_virtual_moveto()
+            self.use_virtual_lineto()
+            self.use_virtual_curveto()
+
+        def look(self, path, m):
+            self.m, self.at, self.curved = m, None, False
+            M.fz_walk_path(M.FzPath(M.ll_fz_keep_path(path)), self, self.m_internal)
+            return CURVED if self.curved else STRAIGHT
+
+        def go(self, x, y):
+            return x * self.m.a + y * self.m.c, x * self.m.b + y * self.m.d
+
+        def moveto(self, ctx, x, y):
+            self.at = self.go(x, y)
+
+        def lineto(self, ctx, x, y):
+            p = self.go(x, y)
+            if self.at and abs(p[0] - self.at[0]) > 1 and abs(p[1] - self.at[1]) > 1:
+                self.curved = True
+            self.at = p
+
+        def curveto(self, ctx, *a):
+            self.curved = True
+
+    class Painted(M.FzDevice2):
+        def __init__(self, box):
+            super().__init__()
+            self.clip, self.out, self.shape = [box], {}, Shape()
+            for n in ("fill_path stroke_path clip_path clip_stroke_path clip_image_mask clip_text clip_stroke_text pop_clip "
+                      "fill_image fill_image_mask fill_shade").split():
+                getattr(self, "use_virtual_" + n)()
+
+        def cut(self, b):
+            c = self.clip[-1]
+            return max(b[0], c[0]), max(b[1], c[1]), min(b[2], c[2]), min(b[3], c[3])
+
+        def add(self, b, kind):
+            b = self.cut(b)
+            if b[2] < b[0] or b[3] < b[1]:
+                return
+            if kind == IMAGE and (b[2] - b[0] < 4 or b[3] - b[1] < 4):
+                kind = STRAIGHT  # a rule made of a stretched picture
+            k = (*(int(v / CELL) for v in b), kind)
+            o = self.out.get(k)
+            if o:
+                o[:] = [min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3]), kind, o[5] + 1]
+            else:
+                self.out[k] = [*b, kind, 1]
+
+        @staticmethod
+        def bounds(path, m):
+            r = M.ll_fz_bound_path(path, None, m)
+            return r.x0, r.y0, r.x1, r.y1
+
+        @staticmethod
+        def unit(m):
+            x, y = (m.e, m.e + m.a, m.e + m.c, m.e + m.a + m.c), (m.f, m.f + m.b, m.f + m.d, m.f + m.b + m.d)
+            return min(x), min(y), max(x), max(y)
+
+        @staticmethod
+        def white(cs, color, alpha):
+            if alpha == 0:
+                return True
+            v = [M.floats_getitem(color, i) for i in range(cs.n)] if cs else []
+            return bool(v) and (all(x < 0.02 for x in v) if len(v) == 4 else len(v) in (1, 3) and all(x >= 0.98 for x in v))
+
+        def fill_path(self, ctx, path, even_odd, m, cs, color, alpha, params):
+            if not self.white(cs, color, alpha):
+                self.add(self.bounds(path, m), self.shape.look(path, m))
+
+        def stroke_path(self, ctx, path, stroke, m, cs, color, alpha, params):
+            if not self.white(cs, color, alpha):
+                self.add(self.bounds(path, m), self.shape.look(path, m))
+
+        def clip_path(self, ctx, path, even_odd, m, scissor):
+            self.clip.append(self.cut(self.bounds(path, m)))
+
+        def clip_stroke_path(self, ctx, path, stroke, m, scissor):
+            self.clip.append(self.cut(self.bounds(path, m)))
+
+        def clip_image_mask(self, ctx, image, m, scissor):
+            self.clip.append(self.cut(self.unit(m)))
+
+        def clip_text(self, ctx, text, m, scissor):
+            self.clip.append(self.clip[-1])
+
+        def clip_stroke_text(self, ctx, text, stroke, m, scissor):
+            self.clip.append(self.clip[-1])
+
+        def pop_clip(self, ctx):
+            if len(self.clip) > 1:
+                self.clip.pop()
+
+        def fill_image(self, ctx, image, m, alpha, params):
+            self.add(self.unit(m), IMAGE)
+
+        def fill_image_mask(self, ctx, image, m, cs, color, alpha, params):
+            self.add(self.unit(m), IMAGE)
+
+        def fill_shade(self, ctx, shade, m, alpha, params):
+            self.add(self.clip[-1], CURVED)
+
+    def read(page):
+        device = Painted((0, 0, page.rect.width, page.rect.height))
+        M.fz_run_page_contents(page.this if isinstance(page.this, M.FzPage) else page.this.super(), device, M.FzMatrix(), M.FzCookie())
+        M.fz_close_device(device)
+        return [[round(v, 1) for v in m[:4]] + m[4:] for m in device.out.values()]
+
+    return read
+
+
+def clusters(marks):
+    """Marks that touch, or nearly touch, belong together."""
+    own, up = {}, list(range(len(marks)))
+
+    def top(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+
+    for i, m in enumerate(marks):
+        for y in range(int(m[1] // CELL), int(m[3] // CELL) + 1):
+            for x in range(int(m[0] // CELL), int(m[2] // CELL) + 1):
+                o = own.setdefault((x, y), i)
+                if o != i:
+                    up[top(o)] = top(i)
+    for (x, y), i in own.items():
+        for d in ((1, 0), (-1, 1), (0, 1), (1, 1)):
+            o = own.get((x + d[0], y + d[1]))
+            if o is not None:
+                up[top(o)] = top(i)
+    by = {}
+    for i, m in enumerate(marks):
+        by.setdefault(top(i), []).append(m)
+    return list(by.values())
+
+
+def around(boxes):
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
+def find_figures(raw) -> None:
+    """Sets pg["i"] (figures as [x0, y0, x1, y1]) and pg["x"] (lines of text that are part of a figure) on every page."""
+    hist, seen = Counter(), Counter()
+    for pg in raw:
+        for L in pg["l"]:
+            hist[round(L[3] * 2) / 2] += len(L[0])
+    body = hist.most_common(1)[0][0] if hist else 10
+    spot = lambda m: tuple(round(v / 3) for v in m[:4]) + (m[4],)
+    for pg in raw:
+        seen.update({spot(m) for m in pg["m"]})
+    for n, pg in enumerate(raw):
+        W, H, L = pg["w"], pg["h"], pg["l"]
+        boxes = [(x[1], x[2] - x[3] * 0.8, x[1] + x[4], x[2] + x[3] * 0.25) for x in L]
+        letters = sum(len(x[0]) for x in L)
+        marks = [m for m in pg.pop("m") if seen[spot(m)] < 3]
+        side, figs = pg.pop("r"), []
+        pg["i"], pg["x"] = [], []
+        big = lambda m: m[2] - m[0] >= W * 0.85 and m[3] - m[1] >= H * 0.85
+        if letters < 200 and any(m[4] == IMAGE and big(m) for m in marks):  # a picture that fills the page (page 1 is the cover)
+            if pg["n"] > 0:
+                pg["i"] = [[0, 0, W, H]]
+            continue
+        marks = [m for m in marks if not big(m) and not (m[2] - m[0] < 3 and m[3] - m[1] > H * 0.6)
+                 and not (m[3] - m[1] < 3 and m[2] - m[0] > W * 0.6)]
+
+        def within(b, l):
+            return b[0] < (l[0] + l[2]) / 2 < b[2] and b[1] < (l[1] + l[3]) / 2 < b[3]
+
+        def over(b, l):
+            return l[2] > b[0] and l[0] < b[2]
+
+        def near(b, rx):
+            return any(rx.match(x[0]) and over(b, l) and (b[3] - 4 <= l[1] < b[3] + 40 or b[1] - 40 < l[3] <= b[1] + 4) for x, l in zip(L, boxes))
+
+        def judge(group, depth):
+            b = around(group)
+            w, h = b[2] - b[0], b[3] - b[1]
+            area = w * h
+            if w < 40 or h < 30 or area < 2500 or h < H * 0.1 and (b[3] < H * 0.12 or b[1] > H * 0.9):
+                return
+            inside = [x for x, l in zip(L, boxes) if within(b, l)]
+            dense = sum(len(x[0]) for x in inside) / area * 1000
+            prose = sum(1 for x in inside if len(x[0]) >= 35 and x[3] >= body * 0.85)
+            img, cur, straight = (sum(m[5] for m in group if m[4] == k) for k in (IMAGE, CURVED, STRAIGHT))
+            shown = sum((m[2] - m[0]) * (m[3] - m[1]) for m in group if m[4] == IMAGE) / area
+            ok = prose < 3
+            if img and (shown > 0.4 or not cur and not straight):
+                ok = ok and not (dense > 6 and shown < 0.4)
+            elif ok:
+                fig, tab = near(b, CAPTION), near(b, TABLECAP)
+                ok = w >= 60 and h >= 45 and (fig or cur >= 3 or straight >= 8) and dense <= (
+                    0 if tab and not fig else (12 if fig else 6) if cur >= 3 else 8 if fig else 2)
+            if ok:
+                figs.append([b, cur + straight >= 3 and shown < 0.6])
+                return
+            if cur >= 3 and not prose:
+                odd.append(b)
+            if depth > 2:
+                return
+            # a frame around text and a figure: look at what is inside the frame
+            rest = [m for m in group if (m[2] - m[0]) * (m[3] - m[1]) < area * 0.6
+                    and not (prose >= 3 and m[4] == STRAIGHT and (m[2] - m[0] > w * 0.9 or m[3] - m[1] > h * 0.9))]
+            if rest and len(rest) < len(group):
+                for c in clusters(rest):
+                    judge(c, depth + 1)
+            elif img and img < len(group):
+                for c in clusters([m for m in group if m[4] == IMAGE]):
+                    judge(c, 3)
+
+        # the parts of one drawing can stand a little apart
+        art = lambda c: any(m[4] == CURVED for m in c)
+        prosy = lambda b: any(len(x[0]) >= 35 and x[3] >= body * 0.85 and within(b, l) for x, l in zip(L, boxes))
+        close = lambda a, b, d: a[0] - b[2] < d and b[0] - a[2] < d and a[1] - b[3] < d and b[1] - a[3] < d and not prosy(around([a, b]))
+        odd = []
+        parts = [[c, around(c), art(c)] for c in clusters(marks)]
+        while len(parts) <= 300 and (pair := next(((i, j) for i in range(len(parts)) for j in range(i + 1, len(parts))
+                                                   if (parts[i][2] or parts[j][2]) and close(parts[i][1], parts[j][1], 14)), None)):
+            c, _, _ = parts.pop(pair[1])
+            c = parts[pair[0]][0] + c
+            parts[pair[0]] = [c, around(c), True]
+        for c, _, _ in parts:
+            judge(c, 0)
+        while pair := next(((f, o) for o in odd for f in figs if f[1] and close(f[0], o, 30)), None):  # small parts next to a drawing
+            pair[0][0] = around([pair[0][0], pair[1]])
+            odd.remove(pair[1])
+        # names on the axes and parts of a drawing are often plain text next to it
+        for b, drawn in figs:
+            if not drawn:
+                continue
+            caps = [i for i, x in enumerate(L) if (CAPTION.match(x[0]) or TABLECAP.match(x[0])) and over(b, boxes[i])]
+            middle = (b[1] + b[3]) / 2
+            below = min([H] + [boxes[i][1] for i in caps if boxes[i][1] > middle])
+            above = max([0] + [boxes[i][3] for i in caps if boxes[i][3] < middle])
+            mid, foot, wide = (b[0] + b[2]) / 2, b[3], b[2] - b[0]
+            left = (Counter(x[1] for x in L if len(x[0]) >= 35).most_common(1) or [(0, 0)])[0][0]
+
+            def label(i):
+                x, l = L[i], boxes[i]
+                t = x[0]
+                if i in caps or len(t) > 60:
+                    return False
+                return bool(x[3] <= body * 0.93 or len(t) <= 6 and not re.search(r"[.!?]$", t) or re.fullmatch(r"[\d\s.,:%$€£°+−–-]+", t)
+                            or l[1] > foot - 2 and l[3] < below + 2 and below - foot < 60  # between the drawing and its caption
+                            or abs((l[0] + l[2]) / 2 - mid) < wide * 0.06 and l[0] > left + 12 and not re.search(r"[.!?:,;]$", t))  # a title in the middle
+
+            labels = [l for l in [boxes[i] for i in range(len(L)) if label(i)] + side if l[1] < below and l[3] > above]
+            for _ in range(6):
+                again = False
+                for l in labels:
+                    if l[0] >= b[0] - 0.5 and l[1] >= b[1] - 0.5 and l[2] <= b[2] + 0.5 and l[3] <= b[3] + 0.5:
+                        continue
+                    if l[0] < b[2] + 10 and l[2] > b[0] - 10 and l[1] < b[3] + 10 and l[3] > b[1] - 10:
+                        b[:] = around([b, l])
+                        again = True
+                if not again:
+                    break
+        # figures that ended up on top of each other become one
+        found = [b for b, _ in figs]
+        hit = lambda a, b: a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+        while pair := next(((i, j) for i in range(len(found)) for j in range(i + 1, len(found)) if hit(found[i], found[j])), None):
+            found[pair[0]] = around([found[pair[0]], found.pop(pair[1])])
+        pg["i"] = sorted(([round(v, 1) for v in (max(0, b[0] - 2), max(0, b[1] - 2), min(W, b[2] + 2), min(H, b[3] + 2))] for b in found),
+                         key=lambda b: (b[1], b[0]))
+        pg["x"] = [i for i, x in enumerate(L) if x[3] < body * 1.4 and any(within(b, boxes[i]) for b in pg["i"])]
+
+
+# ----------------------------------------------------------------------------- pictures
+PIC_EDGE = 1400  # larger pictures are made smaller, to keep the audiobook file small
+PIC_BOX = b"KokoroReaderPics"  # name of the part of the .m4b that holds the pictures
+
+
+def pic_size(u: bytes):
+    """Width, height and type from the first bytes of a picture file."""
+    if u[1:4] == b"PNG":
+        return int.from_bytes(u[16:20]), int.from_bytes(u[20:24]), "image/png"
+    if u[:4] == b"GIF8":
+        return int.from_bytes(u[6:8], "little"), int.from_bytes(u[8:10], "little"), "image/gif"
+    if u[:4] == b"RIFF" and u[8:12] == b"WEBP":
+        if u[12:16] == b"VP8X":
+            return int.from_bytes(u[24:27], "little") + 1, int.from_bytes(u[27:30], "little") + 1, "image/webp"
+        if u[12:16] == b"VP8L":
+            v = int.from_bytes(u[21:25], "little")
+            return (v & 0x3FFF) + 1, (v >> 14 & 0x3FFF) + 1, "image/webp"
+        return int.from_bytes(u[26:28], "little") & 0x3FFF, int.from_bytes(u[28:30], "little") & 0x3FFF, "image/webp"
+    if u[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(u):
+            m = u[i + 1]
+            if u[i] != 0xFF or m == 0xFF:
+                i += 1
+            elif 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                return int.from_bytes(u[i + 7:i + 9]), int.from_bytes(u[i + 5:i + 7]), "image/jpeg"
+            elif m == 0x01 or 0xD0 <= m <= 0xD9:
+                i += 2
+            else:
+                i += 2 + int.from_bytes(u[i + 2:i + 4])
+        return None
+    tag = re.search(r"<svg\b[^>]*>", u[:4000].decode("utf-8", "replace"), re.I)
+    if tag:
+        def num(n):
+            m = re.search(rf"\s{n}\s*=\s*[\"']\s*([\d.]+)\s*(?:px|pt)?\s*[\"']", tag[0], re.I)
+            return float(m[1]) if m else 0
+
+        v = re.search(r"viewBox\s*=\s*[\"']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.]+)[\s,]+([\d.]+)", tag[0], re.I)
+        w, h = (float(v[1]), float(v[2])) if v else (num("width"), num("height"))
+        if w and h:
+            W = num("width") or w
+            return round(W), round(W * h / w), "image/svg+xml"
+    return None
+
+
+class Pictures:
+    """The pictures of a book: [bytes, width, height, width on screen, type, description]"""
+
+    def __init__(self):
+        self.all = []
+
+    def add(self, data, w, h, show, kind, alt=""):
+        self.all.append([data, w, h, show, kind, alt])
+        return len(self.all) - 1
+
+    def file(self, u: bytes, alt: str) -> int:
+        """A picture file from an EPUB; -1 for icons, lines and anything that is not a picture."""
+        size = pic_size(u)
+        if not size or size[0] < 40 or size[1] < 40:
+            return -1
+        w, h, kind = size
+        show = w
+        if kind not in ("image/svg+xml", "image/gif") and (max(w, h) > PIC_EDGE or len(u) > 150_000):
+            import pymupdf
+
+            try:
+                with pymupdf.open(stream=u) as doc:
+                    r = doc[0].rect
+                    k = min(1, PIC_EDGE / max(w, h)) * w / r.width
+                    pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(k, k), alpha=False)
+                    small = pix.tobytes("jpeg", jpg_quality=82)
+                if len(small) < len(u):
+                    u, w, h, kind = small, pix.width, pix.height, "image/jpeg"
+            except Exception:
+                pass  # keep it as it is
+        return self.add(u, w, h, show, kind, alt)
+
+    def figure(self, page, box) -> int:
+        """A part of a PDF page"""
+        import pymupdf
+
+        r = pymupdf.Rect(box)
+        k = min(3, 1400 / r.width, 1800 / r.height)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(k, k), clip=r, alpha=False, annots=False)
+        if pix.is_unicolor:
+            return -1  # nothing to see
+        return self.add(pix.tobytes("jpeg", jpg_quality=85), pix.width, pix.height, round(r.width * 1.6), "image/jpeg")
 
 
 # ----------------------------------------------------------------------------- smart clean-up
@@ -225,10 +632,12 @@ def clean(raw, o):
                      "bot": [i for i in order[-3:] if pg["l"][i][2] > pg["h"] * 0.85]})
     keys = [{z: {key_of(pg["l"][i][0]) for i in cand[n][z]} for z in ("top", "bot")} for n, pg in enumerate(raw)]
     glob = {z: Counter(k for ks in keys for k in ks[z]) for z in ("top", "bot")}
-    drop = [set() for _ in raw]
+    drop = [set(pg["x"]) for pg in raw]  # text that is part of a figure
     for n, pg in enumerate(raw):
         for z in ("top", "bot"):
             for i in cand[n][z]:
+                if i in drop[n]:
+                    continue
                 t = pg["l"][i][0].strip()
                 if PN.match(t):
                     if o.page_numbers:
@@ -257,8 +666,9 @@ def clean(raw, o):
             return a + b
         return a[:-1] + b
 
-    blocks, cur = [], None
+    blocks, cur, held, early = [], None, None, []
     for n, pg in enumerate(raw):
+        placed = []
         L = [x for i, x in enumerate(pg["l"]) if i not in drop[n]]
         if o.footnotes and len(L) > 3:  # a run of small text at the bottom that starts with a marker
             order = sorted(range(len(L)), key=lambda i: L[i][2])
@@ -305,6 +715,7 @@ def clean(raw, o):
                 else:
                     cur = {"k": "h", "p": pg["n"], "x": t}
                     blocks.append(cur)
+                placed.append((x, cur, True))
                 prev = x
                 continue
             new = not cur or cur["k"] != "p"
@@ -313,23 +724,61 @@ def clean(raw, o):
                     new = ends_sentence(cur["x"]) and bool(re.match(r"[A-Z\"“‘'(\d]", t))
                 else:
                     dy = x[2] - prev[2]
+                    # a figure in the middle of a sentence
+                    split = bool(re.match(r"[a-z]", t)) and not ends_sentence(cur["x"]) and any(f[1] > prev[2] - body and f[3] < x[2] + 2 for f in pg["i"])
                     if dy > lh * 1.5:
-                        new = True
+                        new = not split
                     elif dy < -lh:
                         new = ends_sentence(cur["x"])
                     elif left + body * 0.8 < x[1] < left + body * 5 and ends_sentence(cur["x"]):
                         new = True
                     elif prev[4] < full * 0.7 and ends_sentence(cur["x"]):
                         new = True
+            # a figure's caption can stand between the two halves of a sentence; the sentence goes on after it
+            if (CAPTION.match(t) or TABLECAP.match(t)) and cur and cur["k"] == "p" and not ends_sentence(cur["x"]) \
+                    and (prev is None or abs(x[2] - prev[2]) > lh * 1.2):
+                held, new = cur, True
+            elif new and held:
+                if re.match(r"[a-z]", t):
+                    cur, new = held, False
+                held = None
             if new:
                 cur = {"k": "p", "p": pg["n"], "x": t}
                 blocks.append(cur)
+            placed.append((x, cur, new))
+            if new:
+                pass
             elif re.search(r"[a-z]-$", cur["x"]) and re.match(r"[a-z]", t) or re.search(r"[A-Z]-$", cur["x"]) and re.match(r"[A-Z]{2}", t):
                 cur["x"] = join_hyphen(cur["x"], t)
             else:
                 cur["x"] += " " + t
             prev = x
-    return [b for b in blocks if re.search(r"[A-Za-z0-9]", b["x"])], rep
+        # a figure goes before its caption, or else after the paragraph above it, or before the one below it
+        for f in pg["i"]:
+            mine = [e for e in placed if e[0][1] < f[2] and e[0][1] + e[0][4] > f[0]]
+            pic = (f[4], pg["n"])
+            name = next((b for x, b, first in mine if first and CAPTION.match(x[0]) and f[3] - 4 < x[2] < f[3] + 45), None)
+            up = next((b for x, b, _ in reversed(mine) if x[2] <= f[1] + 4), None)
+            down = next(((b, first) for x, b, first in mine if x[2] > f[3] - 4), None)
+            if name:
+                name.setdefault("pre", []).append(pic)
+            elif up:
+                up.setdefault("post", []).append(pic)
+            elif down:
+                down[0].setdefault("pre" if down[1] else "post", []).append(pic)
+            elif cur:
+                cur.setdefault("post", []).append(pic)
+            else:
+                early.append(pic)
+    if early and blocks:
+        blocks[0]["pre"] = early + blocks[0].get("pre", [])
+    out = []
+    for b in blocks:
+        if re.search(r"[A-Za-z0-9]", b["x"]):
+            out.append(b)
+        elif out and (b.get("pre") or b.get("post")):
+            out[-1]["post"] = out[-1].get("post", []) + b.get("pre", []) + b.get("post", [])
+    return out, rep
 
 
 def chapters_of(blocks, raw, o=None, min_chars=1200):
@@ -504,11 +953,25 @@ def unmark(s: str) -> str:
     return s.replace(NA, " ").replace(NZ, "")
 
 
-def epub_page(body: Node, path: str, out: list, anchors: dict, refs: list) -> None:
+def epub_page(body: Node, path: str, out: list, anchors: dict, refs: list, pics: list) -> None:
     """One page of the book -> blocks {k: h or p, x: text, f: flags, lv: heading level, lk: share of the text that is links}"""
-    st = {"buf": "", "linked": 0, "alt": ""}
+    st = {"buf": "", "linked": 0, "alt": "", "held": []}
+
+    def pic(x, in_heading):
+        src = path_of(path, x.attr("src", "xlink:href", "href"))[0]
+        if src:
+            (st["held"] if in_heading else pics).append(
+                {"src": src, "doc": path, "alt": fix(x.attr("alt")), "at": len(out) + (1 if has_text(unmark(st["buf"])) else 0)})
 
     def flush(c):
+        put(c)
+        if c.get("h"):  # pictures in a heading come after it
+            for p in st["held"]:
+                p["at"] = len(out)
+                pics.append(p)
+            st["held"] = []
+
+    def put(c):
         raw, links, h, a = st["buf"], st["linked"], c.get("h", 0), st["alt"]
         st["buf"], st["linked"] = "", 0
         if h:
@@ -553,6 +1016,7 @@ def epub_page(body: Node, path: str, out: list, anchors: dict, refs: list) -> No
                 st["buf"] += BRK
                 continue
             if tag in ("img", "image"):
+                pic(x, c.get("h"))
                 if c.get("h"):
                     st["alt"] += " " + x.attr("alt")
                 continue
@@ -560,6 +1024,8 @@ def epub_page(body: Node, path: str, out: list, anchors: dict, refs: list) -> No
                 st["buf"] += x.attr("alttext") or x.text()
                 continue
             if tag == "svg":
+                for t in x.all("image"):
+                    pic(t, c.get("h"))
                 if c.get("h"):
                     st["alt"] += " " + " ".join(t.text() for t in x.all("title"))
                 for t in x.all("text"):
@@ -684,7 +1150,7 @@ def epub_majors(toc: list, total: int, title: str) -> None:
     visit(top, len(top) == 1)
 
 
-def epub_finish(blocks: list, docs: dict, anchors: dict, refs: list, toc: list, title: str):
+def epub_finish(blocks: list, docs: dict, anchors: dict, refs: list, toc: list, title: str, pics: list):
     # 1. where every contents entry points: a block number, and how much text comes before it
     total = [0]
     for b in blocks:
@@ -769,6 +1235,14 @@ def epub_finish(blocks: list, docs: dict, anchors: dict, refs: list, toc: list, 
         if i is not None and i < len(blocks) and blocks[i]["k"] == "p" and re.match(r"[\[(]?(?:[0-9]|[*†‡§¶])", unmark(blocks[i]["x"]).strip()):
             blocks[i]["f"] |= NOTE
 
+    # pictures belong to the paragraph after them in the same file, or else to the one before
+    for p in pics:
+        a, z = docs[p["doc"]]
+        if (p["at"] < z or a == z) and p["at"] < len(blocks):
+            blocks[p["at"]].setdefault("pre", []).append(p)
+        elif z > 0:
+            blocks[z - 1].setdefault("post", []).append(p)
+
     # 4. put it together: new headings go in, "Chapter 1" + "The Beginning" become one heading
     starts, out = {d[0] for d in docs.values()}, []
     for i, b in enumerate(blocks):
@@ -783,6 +1257,8 @@ def epub_finish(blocks: list, docs: dict, anchors: dict, refs: list, toc: list, 
                     p["m"] = True
                 if "e" in x:
                     p["e"], p["t"] = x["e"], x["t"]
+                if x.get("pre") or x.get("post"):
+                    p["post"] = p.get("post", []) + x.get("pre", []) + x.get("post", [])
             else:
                 out.append(x)
 
@@ -843,7 +1319,7 @@ def cover_jpeg(data: bytes) -> bytes | None:
         return None
 
 
-def read_epub(book: Path):
+def read_epub(book: Path, pictures):
     """Returns (blocks, pages, title and author, cover). Also reads the unpacked .epub folders that Apple Books makes."""
     if book.is_dir():
         files = {str(p.relative_to(book)): p for p in book.rglob("*") if p.is_file()}
@@ -886,14 +1362,14 @@ def read_epub(book: Path):
         field = lambda name: [t for t in (fix(x.text()) for x in pack.all(name)) if t]
         title, author = (field("title") or [""])[0], ", ".join(field("creator")[:3])
 
-        blocks, docs, anchors, refs = [], {}, {}, []
+        blocks, docs, anchors, refs, pics = [], {}, {}, [], []
         for it in spine:
             if it["path"] in docs:
                 continue
             start, t = len(blocks), text(it["path"])
             if t:
                 root = Markup(t).root
-                epub_page(next(root.all("body"), root), it["path"], blocks, anchors, refs)
+                epub_page(next(root.all("body"), root), it["path"], blocks, anchors, refs, pics)
             docs[it["path"]] = (start, len(blocks))
         # contents list: the EPUB 3 navigation page, or the older NCX file
         toc = []
@@ -906,7 +1382,7 @@ def read_epub(book: Path):
                 (i for i in items.values() if "ncx" in i["type"] or i["path"].lower().endswith(".ncx")), None)
             if ncx and real(ncx["path"]):
                 toc = epub_toc(Markup(text(ncx["path"]), True).root, ncx["path"], False)
-        blocks, pages = epub_finish(blocks, docs, anchors, refs, toc, title)
+        blocks, pages = epub_finish(blocks, docs, anchors, refs, toc, title, pics)
 
         # cover picture: named in the book, or the first picture of the first page
         pic = next((i for i in items.values() if " cover-image " in i["props"]), None)
@@ -923,6 +1399,21 @@ def read_epub(book: Path):
             pic = {"path": path_of(page, href)[0]} if href else None
         art = real(pic["path"]) if pic else None
         cover = cover_jpeg(read(art)) if art else None
+
+        # the pictures themselves, without the cover and without ornaments that come back again and again
+        uses, got, first = Counter(p["src"] for p in pics), {}, {i["path"] for i in spine[:2]}
+        for p in pics if pictures else []:
+            src = p["src"]
+            if uses[src] > 3 or pic and src == pic["path"] and p["doc"] in first or not real(src):
+                continue
+            if src not in got:
+                got[src] = pictures.file(read(real(src)), p["alt"])
+            if got[src] >= 0:
+                p["n"] = got[src]
+        for b in blocks:
+            for s in ("pre", "post"):
+                if s in b:
+                    b[s] = [(p["n"], b["p"]) for p in b[s] if "n" in p]
     except RuntimeError as e:  # a zip with a password
         sys.exit(drm if "encrypted" in str(e) else f"Could not read this EPUB: {e}")
     if sum(len(b["x"]) for b in blocks) < 200:
@@ -950,7 +1441,9 @@ def clean_epub(blocks: list, o):
             x = re.sub(r"\s?\[\d+(?:\s*[,–-]\s*\d+)*\]", "", x)
         x = fix(x)
         if has_text(x):
-            out.append({"k": b["k"], "p": b["p"], "x": x, "name": b["name"], "start": bool(b.get("m"))})
+            out.append({"k": b["k"], "p": b["p"], "x": x, "name": b["name"], "start": bool(b.get("m")), "pre": b.get("pre", []), "post": b.get("post", [])})
+        elif out:
+            out[-1]["post"] = out[-1]["post"] + b.get("pre", []) + b.get("post", [])
     return out, +rep
 
 
@@ -979,7 +1472,7 @@ def epub_chapters(blocks: list, book_title: str) -> list:
         chaps.append(lead)
     for c in chaps:
         c["title"] = c["title"][:120]
-        c["blocks"] = [{k: b[k] for k in ("k", "p", "x")} for b in c["blocks"]]
+        c["blocks"] = [{k: b[k] for k in ("k", "p", "x", "pre", "post")} for b in c["blocks"]]
     return chaps
 
 
@@ -1393,6 +1886,7 @@ def main() -> None:
     ap.add_argument("--speed", type=float, default=1.0, help="0.5 to 2.0 (default 1.0; Apple Books can also change speed)")
     ap.add_argument("--out", type=Path, help="output file (default: next to the book, .m4b)")
     ap.add_argument("--pages", help='PDF: only these pages, e.g. "7-312" to skip front matter and the index')
+    ap.add_argument("--no-pictures", action="store_true", help="leave the book's pictures out (they are kept by default)")
     ap.add_argument("--chapters", help='only these chapters, e.g. "3-14". Use --text-only to see the numbered list')
     ap.add_argument("--text-only", action="store_true", help="write the cleaned text to a .txt file and stop")
     ap.add_argument("--preview", action="store_true", help="make a short sample (first ~3 minutes)")
@@ -1422,20 +1916,21 @@ def main() -> None:
                            footnotes=not a.keep_footnotes, citations=not a.keep_citations)
 
     # 1. read and clean
+    pics = None if a.no_pictures else Pictures()
     log(f"Reading {a.pdf.name} ...")
     with (open(os.devnull, "rb") if a.pdf.is_dir() else open(a.pdf, "rb")) as f:
         epub = a.pdf.is_dir() or f.read(2) == b"PK"
     if epub:
         if a.pages:
             sys.exit("An EPUB has no fixed pages. Use --chapters instead; --text-only shows the numbered list.")
-        blocks, n_pages, meta, cover = read_epub(a.pdf)
+        blocks, n_pages, meta, cover = read_epub(a.pdf, pics)
         blocks, rep = clean_epub(blocks, o)
         if any(b["start"] for b in blocks):
             chaps = epub_chapters(blocks, meta["title"] or a.pdf.stem)
         else:  # no contents list: go by the headings, as for a PDF
-            chaps = chapters_of([{k: b[k] for k in ("k", "p", "x")} for b in blocks], None, o)
+            chaps = chapters_of([{k: b[k] for k in ("k", "p", "x", "pre", "post")} for b in blocks], None, o)
     else:
-        raw, meta, cover = extract(a.pdf, a.pages)
+        raw, meta, cover = extract(a.pdf, a.pages, pics)
         n_pages = len(raw)
         blocks, rep = clean(raw, o)
         chaps = chapters_of(blocks, raw, o)
@@ -1456,6 +1951,9 @@ def main() -> None:
     removed = ", ".join(f"{v} {k}" for k, v in rep.items()) or "nothing"
     log(f"  {'about ' if epub else ''}{n_pages} pages, {len(chaps)} chapters, {total_chars:,} characters "
         f"(about {fmt_dur(total_chars / 15 / a.speed)} of audio). Removed: {removed}.")
+    placed = [n for c in chaps for b in c["blocks"] for n, _ in b.get("pre", []) + b.get("post", [])]
+    if pics and placed:
+        log(f"  {len(placed)} pictures, kept for read-along in Kokoro Reader. Use --no-pictures to leave them out.")
 
     stem = a.out.with_suffix("") if a.out else a.pdf.with_suffix("")
     if a.text_only:
@@ -1508,7 +2006,7 @@ def main() -> None:
     durations, timelines = [None] * len(chaps), [None] * len(chaps)
 
     def files_of(ci):
-        sig = hashlib.sha1(json.dumps([chaps[ci]["blocks"], engine_key]).encode()).hexdigest()[:12]
+        sig = hashlib.sha1(json.dumps([[{k: b[k] for k in ("k", "p", "x")} for b in chaps[ci]["blocks"]], engine_key]).encode()).hexdigest()[:12]
         wav = work / f"ch{ci + 1:04d}-{sig}.wav"
         return wav, wav.with_suffix(".json")
 
@@ -1623,12 +2121,28 @@ def main() -> None:
                     f"album_artist={esc(author)}", "genre=Audiobook", f"comment=Read by {esc(tts.label)}"]
         # sentence timings for read-along in Kokoro Reader, stored in the file's lyrics tag
         blocks_out, off = [], 0
-        for tl, d in zip(timelines, durations):
+        pic_table, pic_data, pic_start = [], [], {}
+        for c, tl, d in zip(chaps, timelines, durations):
+            # each picture is noted as [paragraph, 0 before it or 1 after it, page, start, length, width, height, width on screen, type, description]
+            spoken = [bool(groups(sentences(b["x"]))) for b in c["blocks"]]
+            at = len(blocks_out) - 1
+            for b, said in zip(c["blocks"], spoken):
+                at += said
+                here = min(max(at, 0), len(blocks_out) + len(tl) - 1)
+                for side, name in ((0, "pre"), (1, "post")):
+                    for n, page in b.get(name, []):
+                        data, w, h, show, kind, alt = pics.all[n]
+                        if n not in pic_start:
+                            pic_start[n] = sum(map(len, pic_data))
+                            pic_data.append(data)
+                        pic_table.append([here, side, page + 1, pic_start[n], len(data), w, h, show, kind, alt])
             for k, p, ss in tl:
                 blocks_out.append([k, p, [[s, t + off] for s, t in ss]])
             off += int(round(d * 1000))
         sync = {"kokoroReader": 1, "title": title, "author": author, "voice": a.voice if a.engine == "kokoro" else tts.label, "pages": n_pages,
                 "duration": off, "blocks": blocks_out}
+        if pic_table:
+            sync["pics"] = pic_table
         meta_txt.append("lyrics=" + esc(json.dumps(sync, ensure_ascii=False, separators=(",", ":"))))
         start = 0
         for c, d in zip(chaps, durations):
@@ -1647,6 +2161,11 @@ def main() -> None:
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             sys.exit("ffmpeg failed:\n" + r.stderr[-2000:])
+        if pic_data:  # the pictures go in a part of their own at the end, which other players skip
+            size = 24 + sum(map(len, pic_data))
+            with open(out, "ab") as f:
+                f.write(size.to_bytes(4) + b"uuid" + PIC_BOX)
+                f.writelines(pic_data)
         unused = set(files) - set(wanted) - {w.with_suffix(".json") for w in wanted}
         for p in unused:  # old takes from earlier settings
             p.unlink(missing_ok=True)
@@ -1655,7 +2174,7 @@ def main() -> None:
     log(f"Done: {out}  ({fmt_dur(total)} of audio, {out.stat().st_size / 1e6:.0f} MB, made in {fmt_dur(el)})")
     if not a.preview:
         shutil.rmtree(work, ignore_errors=True)
-    log("Send it to your iPhone with AirDrop; it opens in Apple Books.")
+    log("Send it to your iPhone with AirDrop; it opens in Apple Books." + (" The pictures show in Kokoro Reader." if pic_table else ""))
 
 
 if __name__ == "__main__":

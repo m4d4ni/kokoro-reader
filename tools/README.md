@@ -17,12 +17,18 @@ uv run tools/pdf2audiobook.py "My Book.pdf"                  # whole book, Kokor
 uv run tools/pdf2audiobook.py "My Book.pdf" --engine fish    # Fish Audio S2 Pro: more natural, slower
 uv run tools/pdf2audiobook.py "My Book.pdf" --engine fish --batch 16   # how many passages to speak together
 uv run tools/pdf2audiobook.py "My Book.epub"                 # EPUB works the same way
+uv run tools/pdf2audiobook.py "My Book.epub" --no-pictures   # leave the pictures out
 uv run tools/pdf2audiobook.py --list-voices
 ```
 
 **EPUB or PDF?** Use the EPUB when you have both: its text is clean and its chapters are the real ones.
 Contents lists, indexes and notes are left out (`--keep-footnotes` keeps the notes). Books with copy
 protection (DRM), as sold by many stores, cannot be read.
+
+**Pictures** are kept by default. They show at their place in the text when you play the file in Kokoro Reader, and
+nothing in them is read aloud. Other players ignore them and only play the sound. An EPUB says where its pictures go.
+In a PDF they have to be found on the page, so now and then one is missed or cut a little tight. `--no-pictures` leaves
+them all out and makes a smaller file.
 
 `--text-only` also prints the numbered chapter list. `--chapters 3-14` then makes only those chapters.
 `--pages` is for PDF files.
