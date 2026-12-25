@@ -42,14 +42,14 @@ header. Keep this format: it works on both hosts. To rebuild, wrap the raw bytes
   Inputs `tokens` (int64 [1, n+2], padded with 0 at both ends), `style` (float32 [1, 256], the row
   `min(n, 509)` of the voice array), `speed` (float32 [1]). Output `audio`, 24 kHz.
 - int8 was chosen over fp32 for memory: in the browser (single-thread WASM) speed is about the same.
-- Multi-threaded WASM is impossible: neither host allows cross-origin isolation headers.
+- Multi-threaded WASM is off: neither host sends cross-origin isolation headers (see the backlog for an idea).
 - Text normalisation and phoneme fixes in `kokoro-core.js` are ported from kokoro-js (Apache 2.0).
   The vocab is embedded there.
 
 ## How the app works (`index.html`)
 
 Script sections, in order: helpers, storage, settings, sample book, PDF extraction, figures in a PDF,
-pictures, clean-up, EPUB books, sentences, library, voice engine, playback queue, iPhone voice fallback, transport, audiobooks,
+pictures, clean-up, EPUB books, sentences, library, voice engine, spoken parts, playback queue, iPhone voice fallback, transport, audiobooks,
 reader, now playing, bookmarks, sleep timer, sheets, import, events, boot. The whole script sits
 in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `blocks`, `said`,
 `pics` and more for tests only.
@@ -59,11 +59,12 @@ in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `blocks`, `said`,
   - `meta[id]`: `{id, title, pages, added, opened?, cover (JPEG data URL), chars, n (sentences), audio?, voice?, dur?, epub?, author?, pics? (how many)}`
   - `raw[id]`: PDF books: per page `{w, h, l: [[text, x, yFromTop, fontSize, width], ...], i?, x?}`
     (`i` figures as `[x0, y0, x1, y1, picture]`, `x` numbers of the lines that belong to a figure and are not read).
-    EPUB books: `{v: 1, b: [[kind, page, text, flags, name, before?, after?], ...]}` (`before` and `after`: picture numbers; flags 1 note, 2 contents or index;
+    EPUB books: `{v: 1, b: [[kind, page, text, flags, name, before?, after?], ...]}` (`before` and `after`: picture numbers; flags 1 note, 2 contents or index, 4 starts a chapter;
     U+E000 to U+E001 in the text wrap a note number). Audiobooks: the sync `blocks` array (below), or with
     pictures `{v: 2, b: blocks, pics, at}` (`at`: where the pictures start in the audio file).
   - `files`: `model:kokoro-int8-v2` (ArrayBuffer, exactly 92,361,271 bytes), `voice:<id>` (ArrayBuffer),
-    `audio:<bookId>` (Blob), `pics:<bookId>` (table of pictures) and
+    `audio:<bookId>` (Blob), `say:<bookId>` (list of saved parts `[id, samples, [starts], [sentence keys]]`),
+    `say:<bookId>:<id>` (their sound, ArrayBuffer made by `pack()`), `pics:<bookId>` (table of pictures) and
     `pic:<bookId>:<n>` (ArrayBuffer each; not Blobs, which Safari cannot keep in a private window). Older versions saved the model as a Blob under `model:kokoro-int8-v1`;
     `storedModel()` moves a good one over and deletes the old key.
   - Model safety (added after an iPhone "protobuf parsing failed" error): `fetchModel()` writes the
@@ -71,7 +72,7 @@ in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `blocks`, `said`,
     `modelOk()` checks the size and the ONNX first byte (8) before saving or using; a saved copy the
     engine cannot read is deleted, and tapping Download voice fetches a fresh one. Never reuse a
     saved model without these checks.
-- localStorage: `kr.set` (settings), `kr.pos.<bookId>` = `{i, p, snip, t}`, `kr.last`, `kr.view`,
+- localStorage: `kr.set` (settings), `kr.eng2` (two engines switched on once), `kr.rtf` (measured speed), `kr.pos.<bookId>` = `{i, p, snip, t}`, `kr.last`, `kr.view`,
   `kr.filt` (library tab: all, pdf, audio), `kr.bm.<bookId>` = bookmarks `[{i, p, snip, t}]`
   (removed with the book).
   Position is restored by sentence index, falling back to the `snip` text if the text changed.
@@ -108,11 +109,26 @@ all of the IDPF sample books (github.com/IDPF/epub3-samples, release 20230704) a
   `KR_TEST.book.raw` with `extract()` on a few PDFs: the boxes matched within a few points on 7 test files.
 - Reader: `picEye` (IntersectionObserver) loads pictures near the screen and lets the others go. `#pv` is the full-screen view.
 
-**Playback (Kokoro):** each sentence becomes a WAV blob played by one `HTMLAudioElement`. `pump()`
-keeps up to `AHEAD = 6` sentences in flight across the workers. `epoch` invalidates cached audio
-when voice or speed change. iOS needs the first `play()` inside a tap, so `play()` starts a
-`SILENT` clip first. Pauses: 320 ms between paragraphs, 550 ms around headings. Fallback engine:
-the iPhone's `speechSynthesis`.
+**Playback (Kokoro), rebuilt 2026-12-25 at the owner's request:** bigger chunks, two engines, a saved Heart voice, getting minutes ready.
+- A *part* is up to about 250 letters spoken together (`PER`; 110 when nothing is ready, so the voice starts sooner). It joins
+  sentences and short paragraphs, never headings. Longer parts were not faster: 57 letters 0.38x, 118 0.42x, 245 0.42x,
+  319 0.44x, 499 0.41x (one engine, desktop Chrome), and they need more memory.
+- `speakTogether()` in `kokoro-core.js` also returns where each sentence starts: `starts()` picks the pause closest to where the
+  sentence should start, going by the number of sounds before it.
+- `SAY` lists the parts of the open book and voice; `SAY.ix` finds a sentence by its text (`keyOfText`), so nothing is converted
+  twice, whatever the settings. Only `af_heart` (`KEEP`) is written to the phone; other voices stay in memory (45 minutes at most).
+- Sound format: `pack()` (kokoro-core.js) and `unpack()` (index.html), 4 bits a sample, 45 MB an hour, noise about 36 dB below the
+  voice. It needs no browser support. If it ever changes, use a new key instead of `say:`, because people have parts saved.
+- The voice is always made at speed 1; `playbackRate` changes the speed.
+- `makeReel()` joins the parts that are ready into one WAV (40 s for a quick start, then up to 5 minutes, the next one is made 30 s
+  before the end), so playback needs no page code between sentences. `reelSync()` moves the highlight.
+- `pump()` and `nextJob()` give the engines the next missing sentences: up to 30 minutes ahead while playing, 2 minutes while paused.
+  If playback catches up, it waits for 20 s of sound (`cushion`) before going on.
+- Getting ready (`PREP`, `readySheet()`): 5, 10, 15 minutes or chapters. `askReady()` offers it once for each book when the
+  phone converts slower than it reads and less than 45 s are ready. Also in the player (pill above the buttons) and in Settings.
+  The screen is kept awake meanwhile (Wake Lock), because iOS stops the page when the phone is locked and nothing plays.
+- Chapters (`S[i].c`): marked in the EPUB contents list, else headings like "Chapter 3" (`MAJOR`), else every heading.
+- iOS needs the first `play()` inside a tap, so `play()` starts a `SILENT` clip first. Fallback engine: `speechSynthesis`.
 
 **Audiobooks:** `readM4b()` walks `moov/udta/meta/ilst` for the `©lyr` tag (sync JSON) and `covr`
 (cover). The whole book plays from one audio element; `audSync()` maps `currentTime` to the
@@ -125,6 +141,7 @@ An app that edits the file's tags may drop that box; the book then plays without
 **Reading position:** `toReading()` keeps the current sentence at `READ_LINE = 0.2` of the
 scroll area height (near the top, as the owner asked). Off-screen pages only have estimated heights
 (`content-visibility`), so after a long jump it measures again for a few frames until it is in place.
+"Back to reading position" shows when the sentence has left the screen, or at the first scroll while playing.
 
 **Design (redesign of 2026-12-21, approved by the owner):** Apple Books / Music style. System font for
 UI, Literata for book text, yellow `#ffd60a` accent, highlighter `--hi`, light and dark via
@@ -203,9 +220,9 @@ Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310` (PDF)
   prepend `delete ReadableStream.prototype[Symbol.asyncIterator];` to the worker (Playwright route).
 - Settings, Diagnostics: a log of engine and player steps (`log()` in index.html) with a Copy button.
   `?nosw` in the address turns offline mode off for testing. A watchdog restarts an engine that gives
-  no answer for 60 s (one engine after that) and shows an error after 3 tries.
+  no answer for 3 minutes (one engine after that) and shows an error after 3 tries.
 
-## Status and backlog (as of 2026-12-21)
+## Status and backlog (as of 2026-12-25)
 
 - The owner reported "some bugs" in the app that he will describe later. Ask him for them first.
 - New UI, sleep timer and bookmarks were built and tested in headless Chrome (light and dark, PDF,
@@ -213,18 +230,14 @@ Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310` (PDF)
 - Fish engine: batching (`--batch`, class `BatchFish`) gave 5.3x real time at 16 against 1.08x one at a
   time on the owner's 24 GB M5, and he found the sound just as good (`tools/fish_speed_test.py`). A full book
   with it is not confirmed yet. `BatchFish` uses inner parts of mlx-speech, so its version is pinned (0.6.0).
-- WebGPU: `gpu-test/` is a separate test page (needs https, so it only works on the public site). It
-  compares the processor (int8) with WebGPU fp16 and fp32 on the owner's iPhone. On the iPhone the app now makes speech at
-  about 0.45x with 1 engine and 0.7x with 2. `sw.js` must keep ignoring `/gpu-test/`. If the result is
-  poor, remove the folder and its name in deploy.yml. Next idea otherwise: saved audio plus "Prepare ahead".
+- WebGPU was tried (December 2026) and dropped by the owner: about 4x real time on one short sentence, but Safari ran out of
+  graphics memory after a few sentences, on the iPhone and on the Mac. The test page is in the git history (`gpu-test/`).
+- Speed on the owner's iPhone: about 0.45x with 1 engine and 0.7x with 2. Untried idea to get above 1x: several threads inside
+  one engine. That needs cross-origin isolation, which `sw.js` could switch on by adding COOP and COEP headers.
 - Port the converter's newer clean-up to `clean()` in `index.html`: chapter-level grouping
   (`MAJOR`), joining heading words on one baseline, upper-case hyphen rejoin, `Chapter I: Title`
   labels, skipping contents and index.
-- Playback ideas (researched, not built): keep generated sentence audio in IndexedDB (compressed
-  with WebCodecs AAC, Safari 26+) so going back never regenerates; generate at 1.0x and change speed
-  with `playbackRate` + `preservesPitch`; merge short sentences for throughput; stitch long
-  segments so playback continues on the lock screen (iOS stops page JS when locked); optional
-  WebGPU engine.
+- Playback idea (not built): compress the saved voice with WebCodecs AAC (Safari 26 and newer), about 25 MB an hour.
 - Candidate better voices for the converter: Breeze TTS 2 (top open model, needs MLX weights),
   Step Audio EditX, Voxtral TTS.
 

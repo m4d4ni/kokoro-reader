@@ -159,3 +159,80 @@ function trim(a) {
   while (e > s && Math.abs(a[e]) < th) e--;
   return a.slice(Math.max(0, s - pad), Math.min(a.length, e + pad));
 }
+
+// ---------- several sentences at once ----------
+// Speaks sentences together, which is faster and sounds more natural, and finds where each one starts.
+// Returns the sound and the start of every sentence, counted in samples.
+export async function speakTogether(texts, voice = 'af_heart', onStage) {
+  const lang = voice[0] === 'b' ? 'b' : 'a', ph = [];
+  for (const t of texts) ph.push(await toPhonemes(t, lang));
+  if (onStage) onStage('phonemes', ph.reduce((n, p) => n + p.length, 0));
+  return speakList(ph, voice);
+}
+async function speakList(ph, voice) {
+  const n = ph.map(p => tokenize(p).length), all = n.reduce((a, b) => a + b, 0) + ph.length - 1;
+  if (ph.length > 1 && all > MAX_TOKENS) { // too long for one go: two halves
+    const m = ph.length >> 1, a = await speakList(ph.slice(0, m), voice), b = await speakList(ph.slice(m), voice), gap = SAMPLE_RATE * 0.12;
+    const pcm = new Float32Array(a.pcm.length + gap + b.pcm.length); pcm.set(a.pcm); pcm.set(b.pcm, a.pcm.length + gap);
+    return { pcm, at: [...a.at, ...b.at.map(x => x + a.pcm.length + gap)] };
+  }
+  const pcm = trim(await speakPh(ph.join(' '), voice, 1));
+  return { pcm, at: starts(pcm, n) };
+}
+// Sentence starts: every pause in the sound is a candidate. A long pause close to where the sentence should start
+// (going by the number of sounds before it) wins.
+export function starts(pcm, n) {
+  if (n.length < 2) return [0];
+  const step = SAMPLE_RATE / 100, frames = Math.floor(pcm.length / step), runs = [];
+  let from = -1;
+  for (let f = 0; f <= frames; f++) {
+    let e = 0; if (f < frames) for (let k = f * step; k < (f + 1) * step; k++) e += pcm[k] * pcm[k];
+    const quiet = f < frames && Math.sqrt(e / step) < 0.006;
+    if (quiet && from < 0) from = f; else if (!quiet && from >= 0) { if (f - from >= 6 && from > 0 && f < frames) runs.push([from, f]); from = -1; }
+  }
+  const total = n.reduce((a, b) => a + b + 4, 0), want = []; let acc = 0;
+  for (let j = 0; j < n.length - 1; j++) { acc += n[j] + 4; want.push(acc / total * frames); }
+  // best choice of one pause per boundary, in order
+  const cost = (r, w) => Math.abs((r[0] + r[1]) / 2 - w) - Math.min(60, r[1] - r[0]) * 3;
+  let row = runs.map(r => [cost(r, want[0]), null]); const back = [row];
+  for (let j = 1; j < want.length; j++) {
+    let best = null; const next = [];
+    runs.forEach((r, k) => { next.push(best === null ? [Infinity, null] : [row[best][0] + cost(r, want[j]), best]); if (best === null || row[k][0] < row[best][0]) best = k; });
+    back.push(next); row = next;
+  }
+  let k = -1; row.forEach((c, i) => { if (c[0] < Infinity && (k < 0 || c[0] < row[k][0])) k = i; });
+  const at = new Array(n.length).fill(0);
+  if (k < 0) want.forEach((w, j) => { at[j + 1] = Math.round(w * step); }); // no clear pauses: go by the number of sounds
+  else for (let j = want.length - 1; j >= 0; j--) { at[j + 1] = Math.max(0, runs[k][1] * step - step * 4); k = back[j][k][1]; }
+  return at;
+}
+
+// ---------- saved sound ----------
+// Speech is kept small in a simple way that needs no browser support: a short prediction from the last four samples, and
+// 4 bits for what the prediction missed (the idea of "Quite OK Audio", qoaformat.org). 12.6 KB for a second, 45 MB an hour.
+// index.html has the matching reader, unpack(). Change both together, and only with a new key for the saved parts.
+const STEP = Array.from({ length: 16 }, (_, s) => [0.5, 1.5, 2.5, 3.6, 4.9, 6.4, 8.4, 11].map(m => Math.max(1, Math.round((s + 1) ** 2.75 * 0.72 * m))));
+export function pack(pcm) {
+  const n = pcm.length, out = new Uint8Array(4 + Math.ceil(Math.ceil(n / 20) * 21 / 2)), x = new Int32Array(20), code = new Uint8Array(20);
+  new DataView(out.buffer).setUint32(0, n);
+  let w = [0, 0, -8192, 16384], h = [0, 0, 0, 0], prev = 0, o = 8; // o counts half bytes
+  const put = v => { out[o >> 1] |= o & 1 ? v : v << 4; o++; };
+  for (let at = 0; at < n; at += 20) {
+    for (let k = 0; k < 20; k++) x[k] = at + k < n ? Math.round(Math.max(-1, Math.min(1, pcm[at + k])) * 32767) : 0;
+    let best = Infinity, bs = 0, bw = w, bh = h, bc = null;
+    for (let t = 0; t < 16; t++) { // try every step size, keep the one with the least noise
+      const s = (t + prev) & 15, D = STEP[s]; let [w0, w1, w2, w3] = w, [h0, h1, h2, h3] = h, err = 0;
+      for (let k = 0; k < 20; k++) {
+        const p = Math.floor((w0 * h0 + w1 * h1 + w2 * h2 + w3 * h3) / 8192), r = x[k] - p, a = r < 0 ? -r : r;
+        let c = a * 2 < D[3] + D[4] ? (a * 2 < D[1] + D[2] ? (a * 2 < D[0] + D[1] ? 0 : 1) : a * 2 < D[2] + D[3] ? 2 : 3) : a * 2 < D[5] + D[6] ? (a * 2 < D[4] + D[5] ? 4 : 5) : a * 2 < D[6] + D[7] ? 6 : 7;
+        const d = r < 0 ? -D[c] : D[c], y = Math.max(-32768, Math.min(32767, p + d)), e = x[k] - y, big = (w0 * w0 + w1 * w1 + w2 * w2 + w3 * w3) / 262144 - 2303;
+        err += e * e + (big > 0 ? big * big : 0); if (err > best) break;
+        code[k] = r < 0 ? c + 8 : c; const u = d >> 4;
+        w0 += h0 < 0 ? -u : u; w1 += h1 < 0 ? -u : u; w2 += h2 < 0 ? -u : u; w3 += h3 < 0 ? -u : u; h0 = h1; h1 = h2; h2 = h3; h3 = y;
+      }
+      if (err < best) { best = err; bs = s; bw = [w0, w1, w2, w3]; bh = [h0, h1, h2, h3]; bc = code.slice(); }
+    }
+    w = bw; h = bh; prev = bs; put(bs); for (let k = 0; k < 20; k++) put(bc[k]);
+  }
+  return out;
+}

@@ -26,7 +26,6 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.includes('/model/')) return; // large model parts go straight to the network
-  if (url.pathname.includes('/gpu-test/')) return; // the speed test page is separate: never save it as the app
   if (e.request.mode === 'navigate') {
     e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put('index.html', copy)); return r; })
       .catch(() => caches.match('index.html')));

@@ -22,7 +22,7 @@ self.addEventListener('unhandledrejection', e => self.postMessage({ type: 'log',
 self.onmessage = async (e) => {
   const m = e.data;
   try {
-    const { createSession, setVoice, hasVoice, generate, checkText } = await core;
+    const { createSession, setVoice, hasVoice, speakTogether, pack, checkText } = await core;
     if (m.type === 'init') {
       ready = (async () => {
         const bytes = new Uint8Array(m.buf || await m.blob.arrayBuffer());
@@ -39,8 +39,10 @@ self.onmessage = async (e) => {
       self.postMessage({ type: 'stage', id: m.id, stage: 'received', ms: 0 });
       await ready;
       const t0 = performance.now();
-      const pcm = await generate(m.text, m.voice, m.speed, (stage, n) => self.postMessage({ type: 'stage', id: m.id, stage, n, ms: performance.now() - t0 }));
-      self.postMessage({ type: 'audio', id: m.id, pcm, ms: performance.now() - t0 }, [pcm.buffer]);
+      const { pcm, at } = await speakTogether(m.texts, m.voice, (stage, n) => self.postMessage({ type: 'stage', id: m.id, stage, n, ms: performance.now() - t0 }));
+      if (!pcm.length) throw new Error('no sound came back');
+      const sound = pack(pcm).buffer;
+      self.postMessage({ type: 'audio', id: m.id, sound, at, n: pcm.length, ms: performance.now() - t0 }, [sound]);
     }
   } catch (err) {
     self.postMessage({ type: 'error', id: m.id, where: m.type, message: String(err && err.message || err) });
