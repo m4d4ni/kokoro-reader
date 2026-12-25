@@ -11,7 +11,7 @@
 # ]
 # ///
 """
-pdf2audiobook: turn a PDF book into an audiobook (.m4b with chapters).
+pdf2audiobook: turn a PDF or EPUB book into an audiobook (.m4b with chapters).
 
 Two voice engines, both running fully on your Mac:
   kokoro  (default) Kokoro-82M: fast, 28 voices, 310 MB download.
@@ -25,9 +25,13 @@ Two voice engines, both running fully on your Mac:
     uv run pdf2audiobook.py "My Book.pdf" --engine fish --preview # try the better voice
     uv run pdf2audiobook.py "My Book.pdf" --engine fish --batch 16 # fastest, needs about 11 GB of memory
     uv run pdf2audiobook.py "My Book.pdf" --voice bm_george --speed 1.1 --pages 7-312
+    uv run pdf2audiobook.py "My Book.epub" --chapters 3-14        # EPUB: leave out the first pages
     uv run pdf2audiobook.py --list-voices
 
-The clean-up removes running headers and footers, page numbers, footnotes and citation marks,
+An EPUB already holds clean text with real chapters, so prefer it when you have both. Contents lists, indexes
+and notes are left out. Books with copy protection (DRM) cannot be read.
+
+For a PDF, the clean-up removes running headers and footers, page numbers, footnotes and citation marks,
 rejoins words split across lines and rebuilds paragraphs. Chapters come from the book's headings.
 If the run is interrupted, run the same command again: finished chapters are kept.
 """
@@ -45,8 +49,11 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 from collections import Counter, defaultdict, deque
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 import numpy as np
 
@@ -373,6 +380,607 @@ def chapters_of(blocks, raw, o=None, min_chars=1200):
         for b in s["blocks"]:
             b.pop("major", None)
     return out or merged
+
+
+# ----------------------------------------------------------------------------- EPUB -> blocks
+# An EPUB is a zip of web pages with a reading order and a contents list, so headings, paragraphs and notes
+# come from the book itself. index.html has the same rules in JavaScript; keep the two in step.
+NOTE, LIST, PAGE_CHARS = 1, 2, 1800  # flags on a block, and letters per "page"
+NA, NZ, BRK = "\ue000", "\ue001", "\ue002"  # inline marks: note reference start and end, line break
+BLOCK_TAGS = set("address article aside blockquote body caption center dd details div dl dt fieldset figcaption figure footer form "
+                 "h1 h2 h3 h4 h5 h6 header hgroup hr li main ol p pre section summary table tbody tfoot thead tr ul".split())
+DROP_TAGS = set("audio button canvas head iframe input nav noscript object rp rt script select style template textarea title video".split())
+VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
+NOTE_TYPE = re.compile(r"(?:^|[\s-])(?:foot|end|rear)notes?(?=\s|$)", re.I)
+NOTE_CLASS = re.compile(r"(?:^|[\s_-])(?:id)?(?:foot|end|rear)notes?(?=[\s_-]|$)", re.I)
+PAGE_CLASS = re.compile(r"(?:^|[\s_-])(?:page-?num(?:ber)?|page-?no|page-?break|folio)(?=[\s_-]|$)", re.I)
+HEAD_LABEL = re.compile(rf"(?:(?:chapter|part|book|section|act)\s+{NUM}|{NUM})[.:]?", re.I)
+PARTLIKE = re.compile(rf"(?:part|book|volume|section)\s+{NUM}(?![\w])", re.I)
+IS_LIST = re.compile(r"(?:(?:table of )?contents|(?:general |subject |name )?index)", re.I)
+IS_NOTES = re.compile(r"(?:(?:end|foot)?notes(?: and (?:references|sources))?|references|(?:selected )?bibliography|works cited)", re.I)
+NOT_SAID = re.compile(r"(?:(?:front |back |book )?cover(?: page| image)?|(?:half )?title(?: page)?|half-?title(?: page)?|"
+                      r"copyright(?: page| notice)?|start|begin reading|(?:table of )?contents|landmarks)", re.I)
+
+
+class Node:
+    __slots__ = ("tag", "attrs", "kids")
+
+    def __init__(self, tag, attrs=()):
+        self.tag, self.attrs, self.kids = tag.split(":")[-1], {k: v or "" for k, v in attrs}, []
+
+    def text(self) -> str:
+        return "".join(k if isinstance(k, str) else k.text() for k in self.kids)
+
+    def all(self, name):
+        for k in self.kids:
+            if not isinstance(k, str):
+                if k.tag == name:
+                    yield k
+                yield from k.all(name)
+
+    def nodes(self):
+        return [k for k in self.kids if not isinstance(k, str)]
+
+    def attr(self, *names) -> str:
+        return next((self.attrs[n] for n in names if self.attrs.get(n)), "")
+
+
+class Markup(HTMLParser):
+    """A forgiving reader for XHTML, OPF and NCX files."""
+
+    def __init__(self, text: str, xml: bool = False):
+        super().__init__(convert_charrefs=True)
+        self.root, self.xml = Node("#root"), xml
+        self.stack = [self.root]
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        n = Node(tag, attrs)
+        self.stack[-1].kids.append(n)
+        if self.xml or n.tag not in VOID_TAGS:
+            self.stack.append(n)
+
+    def handle_startendtag(self, tag, attrs):
+        self.stack[-1].kids.append(Node(tag, attrs))
+
+    def handle_endtag(self, tag):
+        tag = tag.split(":")[-1]
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1].kids.append(data)
+
+    def unknown_decl(self, data):
+        if data.startswith("CDATA["):
+            self.stack[-1].kids.append(data[6:])
+
+
+def decode_text(u: bytes) -> str:
+    enc = "utf-8-sig"
+    if u[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        enc = "utf-16"
+    elif (m := re.search(rb"(?:encoding|charset)\s*=\s*[\"']?\s*([\w-]+)", u[:600], re.I)) and not m[1].lower().startswith((b"utf-8", b"utf8", b"utf-16", b"utf16")):
+        enc = m[1].decode()
+        if enc.lower() in ("iso-8859-1", "latin1", "us-ascii", "ascii"):  # browsers read these as Windows text
+            enc = "cp1252"
+    try:
+        return u.decode(enc, "replace")
+    except LookupError:
+        return u.decode("utf-8", "replace")
+
+
+def path_of(base: str, href: str) -> tuple[str, str]:
+    """ "../Text/ch%201.xhtml#a" seen from "OEBPS/nav.xhtml" -> ("Text/ch 1.xhtml", "a") """
+    p, _, frag = href.partition("#")
+    if re.match(r"[a-z][a-z0-9+.-]*:", p, re.I):
+        return "", ""
+    parts = base.split("/")[:-1] if p else base.split("/")
+    for x in unquote(p.split("?")[0]).split("/") if p else []:
+        if x == "..":
+            del parts[-1:]
+        elif x and x != ".":
+            parts.append(x)
+    return "/".join(parts), unquote(frag.split("#")[0])
+
+
+def plain(s: str) -> str:
+    return " ".join("".join(c if c.isalnum() else " " for c in s.lower()).split())
+
+
+def has_text(s: str) -> bool:
+    return any(c.isalnum() for c in s)
+
+
+def no_notes(s: str) -> str:
+    s = re.sub(rf"\s*{NA}[^{NZ}]*{NZ}(?=\s*[,.;:!?)]|[\"”’'\]])", "", s)
+    return re.sub(rf"{NA}[^{NZ}]*{NZ}", " ", s)
+
+
+def unmark(s: str) -> str:
+    return s.replace(NA, " ").replace(NZ, "")
+
+
+def epub_page(body: Node, path: str, out: list, anchors: dict, refs: list) -> None:
+    """One page of the book -> blocks {k: h or p, x: text, f: flags, lv: heading level, lk: share of the text that is links}"""
+    st = {"buf": "", "linked": 0, "alt": ""}
+
+    def flush(c):
+        raw, links, h, a = st["buf"], st["linked"], c.get("h", 0), st["alt"]
+        st["buf"], st["linked"] = "", 0
+        if h:
+            st["alt"] = ""
+        lines = [x for x in map(fix, raw.split(BRK)) if has_text(unmark(x))]
+        if len(lines) > 1 and h and HEAD_LABEL.fullmatch(lines[0]):
+            x = re.sub(r"[.:]$", "", lines[0]) + ": " + " ".join(lines[1:])
+        else:
+            x = " ".join(lines)
+        if not x and h and has_text(a):
+            x = fix(a)  # a chapter title drawn as a picture
+        if not x:
+            return
+        if not has_text(no_notes(x)):
+            x = fix(unmark(x))  # a line that is only a number, such as a chapter number that links back
+        is_h = bool(h) and len(x) < 200
+        out.append({"k": "h" if is_h else "p", "x": x, "f": NOTE if c.get("note") else 0, "lv": h if is_h else 9,
+                    "lk": links / max(1, len(unmark(x)))})
+
+    def walk(n, c):
+        for x in n.kids:
+            if isinstance(x, str):
+                st["buf"] += x
+                if c.get("link"):
+                    st["linked"] += len(x.strip())
+                continue
+            tag = x.tag
+            block = tag in BLOCK_TAGS
+            ident = x.attr("id", "xml:id") or (x.attr("name") if tag == "a" else "")
+            if block and not c.get("h"):
+                flush(c)
+            elif block:
+                st["buf"] += BRK
+            if ident:
+                anchors[f"{path}#{ident}"] = len(out)
+            if tag in DROP_TAGS or "hidden" in x.attrs or re.search(r"display\s*:\s*none", x.attr("style"), re.I):
+                continue
+            cls, typ = x.attr("class"), x.attr("epub:type") + " " + x.attr("role")
+            if re.search("pagebreak", typ, re.I) or PAGE_CLASS.search(cls) and len(x.text().strip()) <= 12:
+                continue  # printed page numbers
+            if tag == "br":
+                st["buf"] += BRK
+                continue
+            if tag in ("img", "image"):
+                if c.get("h"):
+                    st["alt"] += " " + x.attr("alt")
+                continue
+            if tag == "math":
+                st["buf"] += x.attr("alttext") or x.text()
+                continue
+            if tag == "svg":
+                if c.get("h"):
+                    st["alt"] += " " + " ".join(t.text() for t in x.all("title"))
+                for t in x.all("text"):
+                    st["buf"] += " " + t.text()
+                continue
+            d, t = dict(c), x.text().strip()
+            if re.fullmatch(r"h[1-6]", tag):
+                d["h"] = int(tag[1])
+            note_box = bool(NOTE_TYPE.search(re.sub("noteref", "", typ, flags=re.I)) or block and NOTE_CLASS.search(cls))
+            if note_box and block:
+                d["note"] = True
+            ref = note_box and not block
+            if tag == "a":
+                href = x.attr("href", "xlink:href")
+                if href and not re.match(r"[a-z][a-z0-9+.-]*:", href, re.I):
+                    d["link"] = True
+                # "word.12" with a link on 12 is a note; "see chapter 12" (after a space) is not
+                mark = re.fullmatch(r"[\[(]?(?:[0-9]{1,4}|[*†‡§¶]{1,3})[\])]?", t)
+                loose = re.fullmatch(r"[\[(]?(?:[0-9]{1,4}|[*†‡§¶]{1,3}|[ivxlc]{1,6}|[a-z])[\])]?", t, re.I)
+                buf = st["buf"]
+                ref = bool(ref or re.search("noteref", typ, re.I) or c.get("sup") and loose or t and "#" in x.attr("href") and not c.get("h") and (
+                    mark and buf != "" and not re.search(rf"[\s{BRK}]$", buf) or re.fullmatch(r"\[[0-9]{1,4}\]", t)))
+                if not ref and len(x.nodes()) == 1 and x.nodes()[0].tag == "sup" and loose and href:
+                    ref = True
+                if ref and href and not c.get("note"):
+                    refs.append("#".join(path_of(path, href)))
+            elif tag == "sup" and re.fullmatch(r"[\s0-9,*†‡§\[\]–-]+", t) and next(x.all("a"), None) is None:
+                before = st["buf"].replace(NA, "").replace(NZ, "")[-1:]
+                if before and (before.isalpha() or before in ".,;:!?\"”’')]…"):
+                    ref = True  # a raised note number after a word
+                elif re.match(r"[0-9]", before) and not c.get("ref"):
+                    st["buf"] += "^"  # a power, as in 10^6
+            if tag == "sup":
+                d["sup"] = True
+            if tag in ("td", "th"):
+                e = st["buf"].rstrip()[-1:]
+                if e and e not in ",.;:!?" + BRK:
+                    st["buf"] = st["buf"].rstrip() + ", "
+                elif e:
+                    st["buf"] += " "
+            if ref and not c.get("ref"):
+                d["ref"] = True
+                st["buf"] += NA
+                walk(x, d)
+                st["buf"] += NZ
+            else:
+                walk(x, d)
+            if block and not c.get("h"):
+                flush(d)
+            elif block:
+                st["buf"] += BRK
+            if tag == "sup" and not ref and re.fullmatch(r"[0-9]+", t) and fix(st["buf"]) == t:
+                st["buf"] += " "  # "1 See Smith" inside a note
+
+    walk(body, {})
+    flush({})
+
+
+def epub_toc(root: Node, base: str, nav: bool) -> list:
+    """The contents list as [{t: title, at: (path, id), d: depth}]"""
+    out = []
+    if nav:
+        navs = list(root.all("nav"))
+        n = next((x for x in navs if re.search(r"(?:^|\s)toc(?:\s|$)", x.attr("epub:type"))), navs[0] if navs else None)
+
+        def items(ol, d):
+            for li in ol.nodes():
+                if li.tag != "li":
+                    continue
+                kids = li.nodes()
+                sub = next((k for k in kids if k.tag == "ol"), None)
+                a = next((k for k in kids if k is not sub and (k.tag == "a" or next(k.all("a"), None))), None)
+                link = a and (a if a.tag == "a" else next(a.all("a")))
+                label = link or next((k for k in kids if k is not sub), None)
+                if label:
+                    out.append({"t": fix(label.text()), "at": path_of(base, link.attr("href")) if link and link.attr("href") else None, "d": d})
+                if sub:
+                    items(sub, d + 1)
+
+        ol = n and next(n.all("ol"), None)
+        if ol:
+            items(ol, 0)
+    else:
+        def point(p, d):
+            for x in p.nodes():
+                if x.tag != "navpoint":
+                    continue
+                label = next((k for k in x.nodes() if k.tag == "navlabel"), None)
+                src = next((k for k in x.nodes() if k.tag == "content"), None)
+                if label:
+                    out.append({"t": fix(label.text()), "at": path_of(base, src.attr("src")) if src else None, "d": d})
+                point(x, d + 1)
+
+        m = next(root.all("navmap"), None)
+        if m:
+            point(m, 0)
+    return [x for x in out if has_text(x["t"])]
+
+
+def epub_majors(toc: list, total: int, title: str) -> None:
+    """Which contents entries are chapters? Top-level ones, and the ones inside a part (or inside an entry for the whole book)."""
+    def kids(i):
+        r, j = [], i + 1
+        while j < len(toc) and toc[j]["d"] > toc[i]["d"]:
+            if toc[j]["d"] == toc[i]["d"] + 1:
+                r.append(j)
+            j += 1
+        return r
+
+    def following(i):
+        return next((toc[j]["c"] for j in range(i + 1, len(toc)) if toc[j]["d"] <= toc[i]["d"]), total)
+
+    def visit(items, alone):
+        for i in items:
+            toc[i]["m"] = True
+            k = kids(i)
+            if k and (PARTLIKE.match(toc[i]["t"]) or plain(toc[i]["t"]) == plain(title) or alone and len(k) > 1
+                      or len(k) > 2 and following(i) - toc[i]["c"] > total * 0.4):
+                visit(k, False)
+
+    top = [i for i, x in enumerate(toc) if x["d"] == 0]
+    visit(top, len(top) == 1)
+
+
+def epub_finish(blocks: list, docs: dict, anchors: dict, refs: list, toc: list, title: str):
+    # 1. where every contents entry points: a block number, and how much text comes before it
+    total = [0]
+    for b in blocks:
+        total.append(total[-1] + len(b["x"]))
+    keep, met = [], set()
+    for t in toc:
+        if t["at"]:
+            d = docs.get(t["at"][0])
+            if not d:
+                continue
+            if d[0] == d[1]:  # only a picture: kept when it is a part title, and read before the next page
+                if PARTLIKE.match(t["t"]):
+                    keep.append(t)
+                continue
+            i = anchors.get("#".join(t["at"])) if t["at"][1] else d[0]
+            if i is None:  # the link leads nowhere: look for the title itself on that page
+                T = plain(t["t"])
+                i = next((j for j in range(*d) if len(blocks[j]["x"]) < 200 and plain(no_notes(blocks[j]["x"])) == T), None)
+                if i is None:
+                    if t["at"][0] in met:
+                        continue
+                    i = d[0]
+            met.add(t["at"][0])
+            t["i"], t["end"], t["page"] = min(i, d[1] - 1), d[1], True
+        keep.append(t)
+    toc = keep
+    for k in range(len(toc) - 1, -1, -1):  # a part title without a page of its own
+        if "i" not in toc[k]:
+            n = toc[k + 1] if k + 1 < len(toc) else {"i": len(blocks), "end": len(blocks)}
+            toc[k]["i"], toc[k]["end"] = n["i"], n["end"]
+    for t in toc:
+        t["c"] = total[t["i"]]
+    epub_majors(toc, total[-1], title)
+
+    # 2. make sure every entry has a heading in the text
+    add, taken = defaultdict(list), {}
+    for e, t in enumerate(toc):
+        T = plain(t["t"])
+
+        def fits(b):
+            n = plain(no_notes(b["x"]))
+            return bool(n) and len(b["x"]) < 140 and (n == T or T.startswith(n + " ") or T.endswith(" " + n)
+                                                       or n.startswith(T + " ") and len(b["x"]) < len(T) + 40)
+
+        hit, skipped = -1, 0
+        again = taken.get(t["i"]) == "page"
+        exact = again or not t.get("page")  # only a matching heading will do when another entry starts here, or when this one has no link
+        for j in range(t["i"], min(t["i"] + 5, t["end"])):
+            b = blocks[j]
+            if hit >= 0 and b["k"] == "h" and "e" in b:
+                break
+            if b["k"] == "h" and not fits(b) and "e" not in b and not exact:
+                if hit >= 0:
+                    break
+                hit = j
+            elif fits(b) and b.get("e", e) == e:
+                if b["k"] != "h":
+                    b["k"], b["lv"] = "h", min(6, t["d"] + 1)
+                if hit < 0:
+                    hit = j
+            else:
+                skipped += 1
+                if hit >= 0 or len(b["x"]) > 140 or skipped > 2:
+                    break
+        if hit >= 0:
+            b = blocks[hit]
+            b["e"], b["t"] = e, t["t"]
+            if t.get("m"):
+                b["m"] = True
+        elif again:
+            continue
+        elif not NOT_SAID.fullmatch(t["t"]) and t["i"] < len(blocks):
+            add[t["i"]].append({"k": "h", "x": t["t"], "f": 0, "lv": min(6, t["d"] + 1), "lk": 0, "e": e, "m": t.get("m", False), "t": t["t"]})
+        elif t.get("m") and t["i"] < len(blocks) and not blocks[t["i"]].get("m"):
+            blocks[t["i"]]["m"], blocks[t["i"]]["t"] = True, t["t"]
+        if t["i"] not in taken or t.get("page"):
+            taken[t["i"]] = "page" if t.get("page") else "part"
+
+    # 3. notes that a note number in the text points to
+    for r in refs:
+        i = anchors.get(r)
+        if i is not None and i < len(blocks) and blocks[i]["k"] == "p" and re.match(r"[\[(]?(?:[0-9]|[*†‡§¶])", unmark(blocks[i]["x"]).strip()):
+            blocks[i]["f"] |= NOTE
+
+    # 4. put it together: new headings go in, "Chapter 1" + "The Beginning" become one heading
+    starts, out = {d[0] for d in docs.values()}, []
+    for i, b in enumerate(blocks):
+        for k, x in enumerate([*add.get(i, []), b]):
+            p = out[-1] if out else None
+            if i in starts and k == 0:
+                x["doc"] = True
+            if p and p["k"] == "h" and x["k"] == "h" and not x.get("doc") and HEAD_LABEL.fullmatch(p["x"]) \
+                    and not HEAD_LABEL.fullmatch(x["x"]) and not ("e" in x and "e" in p):
+                p["x"] = re.sub(r"[.:]$", "", p["x"]) + ": " + x["x"]
+                if x.get("m"):
+                    p["m"] = True
+                if "e" in x:
+                    p["e"], p["t"] = x["e"], x["t"]
+            else:
+                out.append(x)
+
+    # 5. contents pages, indexes and note sections are marked, so they can be skipped
+    for i, b in enumerate(out):
+        names = [re.sub(r"[.:]$", "", fix(unmark(s))) for s in (b["x"], b.get("t", ""))]
+        flag = 0
+        if b["k"] == "h" or b.get("m"):
+            flag = LIST if any(IS_LIST.fullmatch(s) for s in names) else NOTE if any(IS_NOTES.fullmatch(s) for s in names) else 0
+        if flag:
+            for j in range(i, len(out)):
+                x = out[j]
+                if j > i and (x.get("m") or not b.get("m") and (x["k"] == "h" and x["lv"] <= b["lv"] or x.get("doc"))):
+                    break
+                x["f"] |= flag
+    i = 0
+    while i < len(out):  # a long run of lines that are only links is a contents list too
+        j, n, last = i, 0, i
+        while j < len(out) and (j == i or not out[j].get("doc")) and j - last < 2:
+            if out[j]["lk"] >= 0.7:
+                n, last = n + 1, j + 1
+            j += 1
+        if n >= 5:
+            for k in range(i, last):
+                out[k]["f"] |= LIST
+            i = last
+        else:
+            i += 1
+
+    # the name in the contents list can say more than the heading: "190" -> "190 A Four-Leaved Clover"
+    for b in out:
+        a, h = plain(b.get("t", "")), plain(no_notes(b["x"]))
+        b["name"] = b["t"] if a and a != h and (b["k"] != "h" or f" {h} " in f" {a} ") else ""
+
+    # 6. pages: an EPUB has none, so count about one printed page of text, starting fresh with every file
+    p, room = -1, 0
+    for b in out:
+        if p < 0 or b.get("doc") and room < PAGE_CHARS or room <= 0:
+            p, room = p + 1, PAGE_CHARS
+        b["p"] = p
+        room -= len(unmark(b["x"]))
+    return out, p + 1
+
+
+def cover_jpeg(data: bytes) -> bytes | None:
+    import pymupdf
+
+    try:
+        pix = pymupdf.Pixmap(data)
+        if pix.colorspace is None or pix.colorspace.n != 3:
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        if pix.alpha:
+            pix = pymupdf.Pixmap(pix, 0)
+        while max(pix.width, pix.height) > 3200:
+            pix.shrink(1)
+        return pix.tobytes("jpeg")
+    except Exception:
+        return None
+
+
+def read_epub(book: Path):
+    """Returns (blocks, pages, title and author, cover). Also reads the unpacked .epub folders that Apple Books makes."""
+    if book.is_dir():
+        files = {str(p.relative_to(book)): p for p in book.rglob("*") if p.is_file()}
+        read = lambda n: files[n].read_bytes()
+        names = list(files)
+    else:
+        try:
+            z = zipfile.ZipFile(book)
+        except zipfile.BadZipFile:
+            sys.exit("This EPUB is damaged or not complete.")
+        names, read = z.namelist(), z.read
+    lower = {n.lower(): n for n in names}
+    real = lambda p: p if p in names else lower.get(p.lower())
+
+    def text(p):
+        n = real(p)
+        return decode_text(read(n)) if n else ""
+
+    drm = "This EPUB is copy protected (DRM), so its text cannot be read. Use a copy without protection."
+    try:
+        box = next(Markup(text("META-INF/container.xml"), True).root.all("rootfile"), None)
+        opf = box.attr("full-path") if box else ""
+        if not real(opf):
+            opf = next((n for n in names if n.lower().endswith(".opf")), None)
+        if not opf:
+            sys.exit("This file is not an EPUB book.")
+        pack = Markup(text(opf), True).root
+        items = {x.attr("id"): {"path": path_of(opf, x.attr("href"))[0], "type": x.attr("media-type").lower(),
+                                "props": f' {x.attr("properties")} '} for x in pack.all("item")}
+        is_page = lambda i: bool(i) and bool(re.search("html|oeb1-document", i["type"]) or re.search(r"\.x?html?$", i["path"], re.I))
+        refs_in = list(pack.all("itemref"))
+        order = lambda l: [i for i in (items.get(x.attr("idref")) for x in l) if is_page(i)]
+        spine = order([x for x in refs_in if x.attr("linear").lower() != "no"]) or order(refs_in)
+        # copy protection: the book's own pages are encrypted (encrypted fonts are harmless)
+        lock = text("META-INF/encryption.xml")
+        if lock:
+            enc = {path_of("x", x.attr("uri"))[0] for x in Markup(lock, True).root.all("cipherreference")}
+            if any(i["path"] in enc for i in spine):
+                sys.exit(drm)
+        field = lambda name: [t for t in (fix(x.text()) for x in pack.all(name)) if t]
+        title, author = (field("title") or [""])[0], ", ".join(field("creator")[:3])
+
+        blocks, docs, anchors, refs = [], {}, {}, []
+        for it in spine:
+            if it["path"] in docs:
+                continue
+            start, t = len(blocks), text(it["path"])
+            if t:
+                root = Markup(t).root
+                epub_page(next(root.all("body"), root), it["path"], blocks, anchors, refs)
+            docs[it["path"]] = (start, len(blocks))
+        # contents list: the EPUB 3 navigation page, or the older NCX file
+        toc = []
+        nav = next((i for i in items.values() if " nav " in i["props"]), None)
+        if nav and real(nav["path"]):
+            toc = epub_toc(Markup(text(nav["path"])).root, nav["path"], True)
+        if not toc:
+            sp = next(pack.all("spine"), None)
+            ncx = items.get(sp.attr("toc") if sp else "") or next(
+                (i for i in items.values() if "ncx" in i["type"] or i["path"].lower().endswith(".ncx")), None)
+            if ncx and real(ncx["path"]):
+                toc = epub_toc(Markup(text(ncx["path"]), True).root, ncx["path"], False)
+        blocks, pages = epub_finish(blocks, docs, anchors, refs, toc, title)
+
+        # cover picture: named in the book, or the first picture of the first page
+        pic = next((i for i in items.values() if " cover-image " in i["props"]), None)
+        if not pic:
+            v = next((x.attr("content") for x in pack.all("meta") if x.attr("name") == "cover"), "")
+            pic = items.get(v) or next((i for i in items.values() if v and i["path"] == path_of(opf, v)[0]), None)
+        page = spine[0]["path"] if spine else None
+        if pic and not pic["type"].startswith("image/"):
+            page, pic = (pic["path"] if is_page(pic) else page), None
+        if not pic and page:
+            root = Markup(text(page)).root
+            im = next(root.all("img"), None) or next(root.all("image"), None)
+            href = im.attr("src", "xlink:href", "href") if im else ""
+            pic = {"path": path_of(page, href)[0]} if href else None
+        art = real(pic["path"]) if pic else None
+        cover = cover_jpeg(read(art)) if art else None
+    except RuntimeError as e:  # a zip with a password
+        sys.exit(drm if "encrypted" in str(e) else f"Could not read this EPUB: {e}")
+    if sum(len(b["x"]) for b in blocks) < 200:
+        sys.exit("No text found. This EPUB seems to hold only pictures of pages.")
+    return blocks, pages, {"title": title, "author": author}, cover
+
+
+def clean_epub(blocks: list, o):
+    """What is read aloud: without contents lists and indexes, and without notes unless they are wanted."""
+    rep, out = Counter(), []
+    for b in blocks:
+        if b["f"] & LIST:
+            rep["contents and index lines"] += 1
+            continue
+        if b["f"] & NOTE and o.footnotes:
+            rep["notes"] += 1
+            continue
+        x = b["x"]
+        if o.footnotes:
+            rep["note numbers"] += x.count(NA)
+            x = no_notes(x)
+        else:
+            x = unmark(x)
+        if o.citations:
+            x = re.sub(r"\s?\[\d+(?:\s*[,–-]\s*\d+)*\]", "", x)
+        x = fix(x)
+        if has_text(x):
+            out.append({"k": b["k"], "p": b["p"], "x": x, "name": b["name"], "start": bool(b.get("m"))})
+    return out, +rep
+
+
+def epub_chapters(blocks: list, book_title: str) -> list:
+    """Chapters as the book's own contents list has them. A part title joins the chapter after it."""
+    out, cur = [], {"title": "", "blocks": []}
+    for b in blocks:
+        if b["start"] and cur["blocks"]:
+            out.append(cur)
+            cur = {"title": "", "blocks": []}
+        if b["start"]:
+            cur["title"] = b["name"] or b["x"]
+        cur["blocks"].append(b)
+    out.append(cur)
+    chaps, lead = [], None
+    for c in out:
+        c["title"] = c["title"] or book_title
+        if lead:  # "Part One" has no text of its own
+            c = {"title": f'{lead["title"]}: {c["title"]}', "blocks": lead["blocks"] + c["blocks"]}
+            lead = None
+        if all(b["k"] == "h" for b in c["blocks"]) and c is not out[-1]:
+            lead = c
+        else:
+            chaps.append(c)
+    if lead:
+        chaps.append(lead)
+    for c in chaps:
+        c["title"] = c["title"][:120]
+        c["blocks"] = [{k: b[k] for k in ("k", "p", "x")} for b in c["blocks"]]
+    return chaps
 
 
 # ----------------------------------------------------------------------------- text for speech
@@ -771,8 +1379,8 @@ class BatchFish:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Turn a PDF book into an .m4b audiobook with the Kokoro voice.")
-    ap.add_argument("pdf", nargs="?", type=Path)
+    ap = argparse.ArgumentParser(description="Turn a PDF or EPUB book into an .m4b audiobook with the Kokoro voice.")
+    ap.add_argument("pdf", nargs="?", type=Path, metavar="book", help="the PDF or EPUB file")
     ap.add_argument("--engine", choices=["kokoro", "fish"], default="kokoro",
                     help="kokoro: fast (default). fish: Fish Audio S2 Pro, more natural, much slower, Apple Silicon only")
     ap.add_argument("--voice", default="af_heart", help="voice name, see --list-voices (default af_heart)")
@@ -783,8 +1391,9 @@ def main() -> None:
     ap.add_argument("--ref-audio", type=Path, help="fish engine: a 10 to 20 second recording of the narrator voice you want")
     ap.add_argument("--ref-text", help="fish engine: the exact words spoken in --ref-audio")
     ap.add_argument("--speed", type=float, default=1.0, help="0.5 to 2.0 (default 1.0; Apple Books can also change speed)")
-    ap.add_argument("--out", type=Path, help="output file (default: next to the PDF, .m4b)")
-    ap.add_argument("--pages", help='only these pages, e.g. "7-312" to skip front matter and the index')
+    ap.add_argument("--out", type=Path, help="output file (default: next to the book, .m4b)")
+    ap.add_argument("--pages", help='PDF: only these pages, e.g. "7-312" to skip front matter and the index')
+    ap.add_argument("--chapters", help='only these chapters, e.g. "3-14". Use --text-only to see the numbered list')
     ap.add_argument("--text-only", action="store_true", help="write the cleaned text to a .txt file and stop")
     ap.add_argument("--preview", action="store_true", help="make a short sample (first ~3 minutes)")
     ap.add_argument("--bitrate", default="64k", help="AAC bitrate (default 64k, about 29 MB per hour)")
@@ -800,7 +1409,7 @@ def main() -> None:
             print(f"  {k:12s} {v}")
         return
     if not a.pdf:
-        ap.error("give the PDF file")
+        ap.error("give the PDF or EPUB file")
     if not a.pdf.exists():
         sys.exit(f"File not found: {a.pdf}")
     if a.voice not in VOICES:
@@ -814,9 +1423,29 @@ def main() -> None:
 
     # 1. read and clean
     log(f"Reading {a.pdf.name} ...")
-    raw, meta, cover = extract(a.pdf, a.pages)
-    blocks, rep = clean(raw, o)
-    chaps = chapters_of(blocks, raw, o)
+    with (open(os.devnull, "rb") if a.pdf.is_dir() else open(a.pdf, "rb")) as f:
+        epub = a.pdf.is_dir() or f.read(2) == b"PK"
+    if epub:
+        if a.pages:
+            sys.exit("An EPUB has no fixed pages. Use --chapters instead; --text-only shows the numbered list.")
+        blocks, n_pages, meta, cover = read_epub(a.pdf)
+        blocks, rep = clean_epub(blocks, o)
+        if any(b["start"] for b in blocks):
+            chaps = epub_chapters(blocks, meta["title"] or a.pdf.stem)
+        else:  # no contents list: go by the headings, as for a PDF
+            chaps = chapters_of([{k: b[k] for k in ("k", "p", "x")} for b in blocks], None, o)
+    else:
+        raw, meta, cover = extract(a.pdf, a.pages)
+        n_pages = len(raw)
+        blocks, rep = clean(raw, o)
+        chaps = chapters_of(blocks, raw, o)
+    for i, c in enumerate(chaps, 1):
+        c["n"] = i
+    if a.chapters:
+        keep = parse_pages(a.chapters, len(chaps))
+        if not keep:
+            sys.exit(f"This book has {len(chaps)} chapters.")
+        chaps = [c for i, c in enumerate(chaps) if i in keep]
     title = (meta.get("title") or "").strip()
     if len(title) < 3 or re.search(r"^(untitled|microsoft)|\.(docx?|pdf|indd)$", title, re.I):
         title = a.pdf.stem.replace("_", " ")
@@ -825,7 +1454,7 @@ def main() -> None:
         author = "Unknown author"
     total_chars = sum(len(b["x"]) for c in chaps for b in c["blocks"])
     removed = ", ".join(f"{v} {k}" for k, v in rep.items()) or "nothing"
-    log(f"  {len(raw)} pages, {len(chaps)} chapters, {total_chars:,} characters "
+    log(f"  {'about ' if epub else ''}{n_pages} pages, {len(chaps)} chapters, {total_chars:,} characters "
         f"(about {fmt_dur(total_chars / 15 / a.speed)} of audio). Removed: {removed}.")
 
     stem = a.out.with_suffix("") if a.out else a.pdf.with_suffix("")
@@ -833,7 +1462,8 @@ def main() -> None:
         txt = stem.with_suffix(".txt")
         with open(txt, "w", encoding="utf-8") as f:
             for c in chaps:
-                f.write(f"\n\n===== {c['title']} =====\n\n")
+                f.write(f"\n\n===== {c['n']}. {c['title']} =====\n\n")
+                log(f"  {c['n']:3d}. {c['title']}")
                 for b in c["blocks"]:
                     f.write(("## " if b["k"] == "h" else "") + b["x"] + "\n\n")
         log(f"Cleaned text written to {txt}")
@@ -997,7 +1627,7 @@ def main() -> None:
             for k, p, ss in tl:
                 blocks_out.append([k, p, [[s, t + off] for s, t in ss]])
             off += int(round(d * 1000))
-        sync = {"kokoroReader": 1, "title": title, "author": author, "voice": a.voice if a.engine == "kokoro" else tts.label, "pages": len(raw),
+        sync = {"kokoroReader": 1, "title": title, "author": author, "voice": a.voice if a.engine == "kokoro" else tts.label, "pages": n_pages,
                 "duration": off, "blocks": blocks_out}
         meta_txt.append("lyrics=" + esc(json.dumps(sync, ensure_ascii=False, separators=(",", ":"))))
         start = 0

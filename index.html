@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Kokoro Reader</title>
-<meta name="claude:search" content="A PDF book reader that reads books aloud with the Kokoro neural voice, running entirely on the phone and offline after one download. Import a PDF, and it strips running headers, footers, page numbers and footnotes, rebuilds paragraphs, and highlights each sentence as it is spoken. It can also import .m4b audiobooks made by a companion script and follow along sentence by sentence, with a full-screen player, sleep timer and bookmarks. Similar to an audiobook or text-to-speech reading app.">
+<meta name="claude:search" content="A PDF and EPUB book reader that reads books aloud with the Kokoro neural voice, running entirely on the phone and offline after one download. Import a PDF or EPUB, and it strips running headers, footers, page numbers and footnotes, rebuilds paragraphs, and highlights each sentence as it is spoken. It can also import .m4b audiobooks made by a companion script and follow along sentence by sentence, with a full-screen player, sleep timer and bookmarks. Similar to an audiobook or text-to-speech reading app.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Kokoro">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -82,10 +82,10 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
   <div id="vcard"></div>
   <div id="hero"></div>
   <div class="sech"><h2>Your books</h2><span class="meta" id="count"></span></div>
-  <div class="seg" role="tablist" aria-label="Filter books" id="filt"><button role="tab" data-a="filt" data-v="all">All</button><button role="tab" data-a="filt" data-v="pdf">PDF books</button><button role="tab" data-a="filt" data-v="audio">Audiobooks</button></div>
+  <div class="seg" role="tablist" aria-label="Filter books" id="filt"><button role="tab" data-a="filt" data-v="all">All</button><button role="tab" data-a="filt" data-v="pdf">Books</button><button role="tab" data-a="filt" data-v="audio">Audiobooks</button></div>
   <div class="shelf" id="shelf"></div>
   <p class="foot"><svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg><span id="foot">Everything stays on this iPhone</span></p>
-  <input id="file" type="file" accept="application/pdf,.pdf" tabindex="-1" aria-label="Choose a PDF book"><input id="afile" type="file" tabindex="-1" aria-label="Choose an audiobook">
+  <input id="file" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub,application/octet-stream" tabindex="-1" aria-label="Choose a PDF or EPUB book"><input id="afile" type="file" tabindex="-1" aria-label="Choose an audiobook">
 </div>
 
 <!-- ===================== READER ===================== -->
@@ -217,11 +217,11 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .sbtns{display:grid;gap:10px;margin-top:6px}
 #busy{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:24px}
 #busy .box{background:var(--sheet);border-radius:22px;padding:22px;width:min(360px,100%);display:grid;gap:10px}#busy .bar{height:6px}#busy .bar i{background:var(--y)}
-#toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + var(--st));z-index:40;background:light-dark(#141416,#ececef);color:light-dark(#fff,#141416);padding:12px 18px;border-radius:14px;font-size:15px;max-width:min(92vw,520px);box-shadow:0 8px 26px rgba(0,0,0,.25)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + var(--st));z-index:40;background:light-dark(#141416,#ececef);color:light-dark(#fff,#141416);padding:12px 18px;border-radius:14px;font-size:15px;width:max-content;max-width:min(92vw,520px);box-shadow:0 8px 26px rgba(0,0,0,.25)}
 </style>
 <div id="veil" hidden data-a="close"></div>
 <div id="sheet" hidden role="dialog" aria-modal="true"><div class="grab"></div><div class="in" id="sin"></div></div>
-<div id="busy" hidden><div class="box"><b id="btxt">Reading PDF</b><div class="bar"><i id="bbar" style="width:0"></i></div><div class="meta" id="bsub"></div></div></div>
+<div id="busy" hidden><div class="box"><b id="btxt">Opening the book</b><div class="bar"><i id="bbar" style="width:0"></i></div><div class="meta" id="bsub"></div></div></div>
 <div id="toast" hidden role="status"></div>
 
 <script src="lib/pdf.min.js"></script>
@@ -282,7 +282,7 @@ const iall = s => tx(s, 'readonly', x => x.getAll()).catch(() => [...mem[s].valu
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
 
 /* ---------- settings ---------- */
-const DEF = { engine: 'kokoro', voice: 'af_heart', speed: 1, fs: 19, hf: true, pn: true, fn: true, cite: true, threads: (navigator.hardwareConcurrency || 2) >= 4 ? 2 : 1, sys: '' };
+const DEF = { engine: 'kokoro', voice: 'af_heart', speed: 1, fs: 19, hf: true, pn: true, fn: true, cite: true, toc: true, threads: (navigator.hardwareConcurrency || 2) >= 4 ? 2 : 1, sys: '' };
 const set = Object.assign({}, DEF, LS.get('kr.set', {}));
 const saveSet = () => LS.set('kr.set', set);
 const VOICES = [
@@ -302,7 +302,7 @@ const SAMPLE = {
     { k: 'h', p: 0, x: 'Welcome to Kokoro Reader' },
     { k: 'p', p: 0, x: 'This short guide is a sample book, so you can hear the voice before importing anything. Press play below, or tap any sentence to start reading from there.' },
     { k: 'h', p: 0, x: 'Importing a book' },
-    { k: 'p', p: 0, x: 'Go back to the library, tap the + button and choose PDF book. Audiobooks made on your Mac are added the same way. The reader pulls the text out of every page, removes running headers, footers and page numbers, joins words that were split across lines, and rebuilds the paragraphs. Footnotes and citation marks can be skipped as well.' },
+    { k: 'p', p: 0, x: 'Go back to the library, tap the + button and choose a PDF or EPUB book. Audiobooks made on your Mac are added the same way. An EPUB already holds clean text with chapters. For a PDF, the reader pulls the text out of every page, removes running headers, footers and page numbers, joins words that were split across lines, and rebuilds the paragraphs. Footnotes and citation marks can be skipped as well.' },
     { k: 'h', p: 0, x: 'Listening' },
     { k: 'p', p: 0, x: 'The Kokoro voice runs entirely on your phone. The first time, it downloads a voice model of about ninety megabytes, and after that it works without an internet connection. Change the voice or the reading speed with the Aa button at the top.' },
     { k: 'h', p: 0, x: 'Picking up where you left off' },
@@ -429,6 +429,325 @@ function clean(raw, o) {
   return { blocks: blocks.filter(b => /[A-Za-z0-9]/.test(b.x)), rep, body };
 }
 
+/* ---------- EPUB books ---------- */
+// An EPUB is a zip of web pages with a reading order and a contents list. Nothing is guessed from a page
+// layout: headings, paragraphs and notes come from the book itself. tools/pdf2audiobook.py has the same
+// rules in Python; keep the two in step.
+const EP = { note: 1, list: 2, pageChars: 1800 }; // flags on a block, and letters per "page"
+const NA = '\uE000', NZ = '\uE001', BRK = '\uE002'; // inline marks: note reference start and end, line break
+
+// A small zip reader: only the parts that are needed are read from the file.
+async function openZip(file) {
+  const get = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
+  const u16 = (u, o) => u[o] | u[o + 1] << 8, u32 = (u, o) => (u[o] | u[o + 1] << 8 | u[o + 2] << 16 | u[o + 3] << 24) >>> 0;
+  const t0 = Math.max(0, file.size - 65557), tail = await get(t0, file.size);
+  let e = tail.length - 22;
+  while (e >= 0 && u32(tail, e) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('The file is damaged or not a complete EPUB.');
+  const cdSize = u32(tail, e + 12), cdAt = u32(tail, e + 16), cd = await get(cdAt, cdAt + cdSize), dec = new TextDecoder();
+  const map = new Map(), low = new Map();
+  for (let o = 0; o + 46 <= cd.length && u32(cd, o) === 0x02014b50;) {
+    const n = u16(cd, o + 28), name = dec.decode(cd.subarray(o + 46, o + 46 + n));
+    map.set(name, { locked: u16(cd, o + 8) & 1, how: u16(cd, o + 10), size: u32(cd, o + 20), at: u32(cd, o + 42) });
+    low.set(name.toLowerCase(), name);
+    o += 46 + n + u16(cd, o + 30) + u16(cd, o + 32);
+  }
+  const find = p => map.get(p) || map.get(low.get(p.toLowerCase()));
+  const bytes = async p => {
+    const f = find(p); if (!f) return null;
+    if (f.locked) throw new Error('DRM');
+    const h = await get(f.at, f.at + 30), s = f.at + 30 + u16(h, 26) + u16(h, 28), part = file.slice(s, s + f.size);
+    if (f.how === 0) return new Uint8Array(await part.arrayBuffer());
+    if (f.how !== 8) throw new Error('This EPUB is packed in a way this app cannot open.');
+    return new Uint8Array(await new Response(part.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  };
+  return { names: [...map.keys()], has: p => !!find(p), bytes, text: async p => { const u = await bytes(p); return u ? decodeText(u) : ''; } };
+}
+function decodeText(u) {
+  let enc = 'utf-8';
+  if (u[0] === 0xff && u[1] === 0xfe) enc = 'utf-16le'; else if (u[0] === 0xfe && u[1] === 0xff) enc = 'utf-16be';
+  else { const m = /(?:encoding|charset)\s*=\s*["']?\s*([\w-]+)/i.exec(String.fromCharCode(...u.subarray(0, 600))); if (m && !/^utf-?16/i.test(m[1])) enc = m[1]; }
+  try { return new TextDecoder(enc).decode(u); } catch { return new TextDecoder().decode(u); }
+}
+// Strict XML first; pages with mistakes are read the forgiving way browsers read web pages.
+function parseMarkup(t, type) {
+  const d = new DOMParser().parseFromString(t, type);
+  if (!d.getElementsByTagName('parsererror').length) return d;
+  const single = /^(?:br|hr|img|meta|link|input|col|area|base|embed|source|track|wbr|param)$/i;
+  return new DOMParser().parseFromString(t.replace(/<([\w:-]+)((?:\s[^<>]*)?)\/>/g, (m, n, a) => (single.test(n) ? m : `<${n}${a}></${n}>`)), 'text/html');
+}
+const localOf = n => (n.localName || '').toLowerCase().split(':').pop();
+const allOf = (n, name) => Array.from(n.getElementsByTagName('*')).filter(x => localOf(x) === name);
+const attrOf = (n, ...names) => { for (const a of names) { const v = n.getAttribute(a); if (v) return v; } return ''; };
+// "../Text/ch%201.xhtml#a" seen from "OEBPS/nav.xhtml" -> ["Text/ch 1.xhtml", "a"]
+function pathOf(base, href) {
+  let [p, frag = ''] = href.split('#');
+  const un = s => { try { return decodeURIComponent(s); } catch { return s; } };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(p)) return ['', ''];
+  const parts = p ? base.split('/').slice(0, -1) : base.split('/');
+  if (p) for (const x of un(p.split('?')[0]).split('/')) { if (x === '..') parts.pop(); else if (x && x !== '.') parts.push(x); }
+  return [parts.join('/'), un(frag)];
+}
+
+const BLOCK = new Set('address article aside blockquote body caption center dd details div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li main ol p pre section summary table tbody tfoot thead tr ul'.split(' '));
+const DROP = new Set('audio button canvas head iframe input nav noscript object rp rt script select style template textarea title video'.split(' '));
+const NOTE_TYPE = /(?:^|[\s-])(?:foot|end|rear)notes?(?=\s|$)/i, NOTE_CLASS = /(?:^|[\s_-])(?:id)?(?:foot|end|rear)notes?(?=[\s_-]|$)/i;
+const PAGE_CLASS = /(?:^|[\s_-])(?:page-?num(?:ber)?|page-?no|page-?break|folio)(?=[\s_-]|$)/i;
+const NUMWORD = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?';
+const NUMB = `(?:\\d+|[ivxlcdm]+|${NUMWORD})`;
+const LABEL = new RegExp(`^(?:(?:chapter|part|book|section|act)\\s+${NUMB}|${NUMB})[.:]?$`, 'i'); // "CHAPTER ONE", "Part 2", "IV."
+const PARTLIKE = new RegExp(`^(?:part|book|volume|section)\\s+${NUMB}(?![\\w])`, 'i');
+const IS_LIST = /^(?:(?:table of )?contents|(?:general |subject |name )?index)$/i;
+const IS_NOTES = /^(?:(?:end|foot)?notes(?: and (?:references|sources))?|references|(?:selected )?bibliography|works cited)$/i;
+const NOT_SAID = /^(?:(?:front |back |book )?cover(?: page| image)?|(?:half )?title(?: page)?|half-?title(?: page)?|copyright(?: page| notice)?|start|begin reading|(?:table of )?contents|landmarks)$/i;
+const plain = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const hasText = s => /[\p{L}\p{N}]/u.test(s);
+const noNotes = s => s.replace(/\s*\uE000[^\uE001]*\uE001(?=\s*[,.;:!?)]|["”’'\]])/g, '').replace(/\uE000[^\uE001]*\uE001/g, ' ');
+const unmark = s => s.replace(/\uE000/g, ' ').replace(/\uE001/g, '');
+
+// One page of the book -> blocks {k: 'h' | 'p', x, f: flags, lv: heading level, lk: share of the text that is links}
+function epubPage(body, path, out, anchors, refs) {
+  let buf = '', linked = 0, alt = '';
+  const flush = c => {
+    const raw = buf; buf = '';
+    const links = linked; linked = 0;
+    const h = c.h, a = alt; if (h) alt = '';
+    const lines = raw.split(BRK).map(fix).filter(x => hasText(unmark(x)));
+    let x = lines.length > 1 && h && LABEL.test(lines[0]) ? lines[0].replace(/[.:]$/, '') + ': ' + lines.slice(1).join(' ') : lines.join(' ');
+    if (!x && h && hasText(a)) x = fix(a); // a chapter title drawn as a picture
+    if (!x) return;
+    if (!hasText(noNotes(x))) x = fix(unmark(x)); // a line that is only a number, such as a chapter number that links back
+    const isH = h && x.length < 200;
+    out.push({ k: isH ? 'h' : 'p', x, f: c.note ? EP.note : 0, lv: isH ? h : 9, lk: links / Math.max(1, unmark(x).length) });
+  };
+  const walk = (n, c) => {
+    for (const x of n.childNodes) {
+      if (x.nodeType === 3 || x.nodeType === 4) { buf += x.nodeValue; if (c.link) linked += x.nodeValue.trim().length; continue; }
+      if (x.nodeType !== 1) continue;
+      const tag = localOf(x), block = BLOCK.has(tag), id = attrOf(x, 'id', 'xml:id') || (tag === 'a' ? attrOf(x, 'name') : '');
+      if (block && !c.h) flush(c); else if (block) buf += BRK;
+      if (id) anchors.set(path + '#' + id, out.length);
+      if (DROP.has(tag) || x.hasAttribute('hidden') || /display\s*:\s*none/i.test(attrOf(x, 'style'))) continue;
+      const cls = attrOf(x, 'class'), type = attrOf(x, 'epub:type') + ' ' + attrOf(x, 'role');
+      if (/pagebreak/i.test(type) || PAGE_CLASS.test(cls) && x.textContent.trim().length <= 12) continue; // printed page numbers
+      if (tag === 'br') { buf += BRK; continue; }
+      if (tag === 'img' || tag === 'image') { if (c.h) alt += ' ' + attrOf(x, 'alt'); continue; }
+      if (tag === 'math') { buf += attrOf(x, 'alttext') || x.textContent; continue; }
+      if (tag === 'svg') { if (c.h) alt += ' ' + allOf(x, 'title').map(t => t.textContent).join(' '); for (const t of allOf(x, 'text')) buf += ' ' + t.textContent; continue; }
+      const d = Object.assign({}, c), t = x.textContent.trim();
+      if (/^h[1-6]$/.test(tag)) d.h = Number(tag[1]);
+      const noteBox = NOTE_TYPE.test(type.replace(/noteref/gi, '')) || block && NOTE_CLASS.test(cls);
+      if (noteBox && block) d.note = true;
+      let ref = noteBox && !block;
+      if (tag === 'a') {
+        const href = attrOf(x, 'href', 'xlink:href');
+        if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) d.link = true;
+        // "word.12" with a link on 12 is a note; "see chapter 12" (after a space) is not
+        const mark = /^[[(]?(?:\d{1,4}|[*†‡§¶]{1,3})[\])]?$/.test(t), loose = /^[[(]?(?:\d{1,4}|[*†‡§¶]{1,3}|[ivxlc]{1,6}|[a-z])[\])]?$/i.test(t);
+        ref = ref || /noteref/i.test(type) || c.sup && loose || t !== '' && attrOf(x, 'href').includes('#') && !c.h && (mark && buf !== '' && !/[\s\uE002]$/.test(buf) || /^\[\d{1,4}\]$/.test(t));
+        if (!ref && x.children.length === 1 && localOf(x.children[0]) === 'sup' && loose && href) ref = true;
+        if (ref && href && !c.note) refs.push(pathOf(path, href).join('#'));
+      } else if (tag === 'sup' && /^[\s\d,*†‡§[\]–-]+$/.test(t) && t && !allOf(x, 'a').length) {
+        const before = buf.replace(/[\uE000\uE001]/g, '').slice(-1);
+        if (/[\p{L}.,;:!?"”’')\]…]/u.test(before)) ref = true; // a raised note number after a word
+        else if (/\d/.test(before) && !c.ref) buf += '^'; // a power, as in 10^6
+      }
+      if (tag === 'sup') d.sup = true;
+      if (tag === 'td' || tag === 'th') { const e = buf.trimEnd().slice(-1); if (e && !/[,.;:!?\uE002]/.test(e)) buf = buf.trimEnd() + ', '; else if (e) buf += ' '; }
+      if (ref && !c.ref) { d.ref = true; buf += NA; walk(x, d); buf += NZ; } else walk(x, d);
+      if (block && !c.h) flush(d); else if (block) buf += BRK;
+      if (tag === 'sup' && !ref && /^\d+$/.test(t) && fix(buf) === t) buf += ' '; // "1 See Smith" inside a note
+    }
+  };
+  walk(body, { h: 0 });
+  flush({ h: 0 });
+}
+
+// The contents list as [{t: title, at: "path#id" or "path", d: depth}]
+function epubToc(doc, base, nav) {
+  const out = [];
+  if (nav) {
+    const navs = allOf(doc, 'nav'), n = navs.find(x => /(?:^|\s)toc(?:\s|$)/.test(attrOf(x, 'epub:type'))) || navs[0];
+    const list = (ol, d) => {
+      for (const li of ol.children) {
+        if (localOf(li) !== 'li') continue;
+        const kids = Array.from(li.children), sub = kids.find(k => localOf(k) === 'ol');
+        const a = kids.find(k => k !== sub && (localOf(k) === 'a' || allOf(k, 'a').length)), link = a && (localOf(a) === 'a' ? a : allOf(a, 'a')[0]);
+        const label = link || kids.find(k => k !== sub);
+        if (label) out.push({ t: fix(label.textContent), at: link && attrOf(link, 'href') ? pathOf(base, attrOf(link, 'href')) : null, d });
+        if (sub) list(sub, d + 1);
+      }
+    };
+    const ol = n && allOf(n, 'ol')[0]; if (ol) list(ol, 0);
+  } else {
+    const map = allOf(doc, 'navmap')[0];
+    const point = (p, d) => {
+      for (const x of p.children) if (localOf(x) === 'navpoint') {
+        const kids = Array.from(x.children), l = kids.find(k => localOf(k) === 'navlabel'), c = kids.find(k => localOf(k) === 'content');
+        if (l) out.push({ t: fix(l.textContent), at: c ? pathOf(base, attrOf(c, 'src')) : null, d });
+        point(x, d + 1);
+      }
+    };
+    if (map) point(map, 0);
+  }
+  return out.filter(x => hasText(x.t));
+}
+
+// Which contents entries are chapters? Top-level ones, and the ones inside a part (or inside an entry for the whole book).
+function epubMajors(toc, total, title) {
+  const kids = i => { const r = []; for (let j = i + 1; j < toc.length && toc[j].d > toc[i].d; j++) if (toc[j].d === toc[i].d + 1) r.push(j); return r; };
+  const next = i => { for (let j = i + 1; j < toc.length; j++) if (toc[j].d <= toc[i].d) return toc[j].c; return total; };
+  const visit = (list, alone) => {
+    for (const i of list) {
+      toc[i].m = true;
+      const k = kids(i);
+      if (k.length && (PARTLIKE.test(toc[i].t) || plain(toc[i].t) === plain(title) || alone && k.length > 1 || k.length > 2 && next(i) - toc[i].c > total * 0.4)) visit(k, false);
+    }
+  };
+  const top = toc.map((x, i) => i).filter(i => toc[i].d === 0);
+  visit(top, top.length === 1);
+}
+
+function epubFinish(blocks, docs, anchors, refs, toc, title) {
+  // 1. where every contents entry points: a block number, and how much text comes before it
+  const sum = [0]; for (const b of blocks) sum.push(sum[sum.length - 1] + b.x.length);
+  const met = new Set();
+  toc = toc.filter(t => {
+    if (!t.at) return true;
+    const d = docs.get(t.at[0]); if (!d) return false;
+    if (d[0] === d[1]) return PARTLIKE.test(t.t); // only a picture: kept when it is a part title, and read before the next page
+    let i = t.at[1] ? anchors.get(t.at.join('#')) : d[0];
+    if (i === undefined) { // the link leads nowhere: look for the title itself on that page
+      const T = plain(t.t); for (let j = d[0]; j < d[1] && i === undefined; j++) if (blocks[j].x.length < 200 && plain(noNotes(blocks[j].x)) === T) i = j;
+      if (i === undefined) { if (met.has(t.at[0])) return false; i = d[0]; }
+    }
+    met.add(t.at[0]); t.i = Math.min(i, d[1] - 1); t.end = d[1]; t.page = true;
+    return true;
+  });
+  for (let k = toc.length - 1; k >= 0; k--) if (toc[k].i === undefined) { const n = toc[k + 1]; toc[k].i = n ? n.i : blocks.length; toc[k].end = n ? n.end : blocks.length; } // a part title without a page of its own
+  for (const t of toc) t.c = sum[t.i];
+  epubMajors(toc, sum[blocks.length], title);
+
+  // 2. make sure every entry has a heading in the text
+  const add = new Map(), taken = new Map();
+  toc.forEach((t, e) => {
+    const T = plain(t.t), fits = b => { const n = plain(noNotes(b.x)); return n && b.x.length < 140 && (n === T || T.startsWith(n + ' ') || T.endsWith(' ' + n) || n.startsWith(T + ' ') && b.x.length < T.length + 40); };
+    let hit = -1;
+    const again = taken.get(t.i) === 'page', exact = again || !t.page; // only a matching heading will do when another entry starts here, or when this one has no link
+    for (let j = t.i, skipped = 0; j < Math.min(t.i + 5, t.end); j++) {
+      const b = blocks[j];
+      if (hit >= 0 && b.k === 'h' && b.e !== undefined) break;
+      if (b.k === 'h' && !fits(b) && b.e === undefined && !exact) { if (hit < 0) hit = j; else break; }
+      else if (fits(b) && (b.e === undefined || b.e === e)) { if (b.k !== 'h') { b.k = 'h'; b.lv = Math.min(6, t.d + 1); } if (hit < 0) hit = j; }
+      else if (hit >= 0 || b.x.length > 140 || ++skipped > 2) break;
+    }
+    if (hit >= 0) { const b = blocks[hit]; b.e = e; if (t.m) b.m = true; b.t = t.t; }
+    else if (again) return;
+    else if (!NOT_SAID.test(t.t) && t.i < blocks.length) { if (!add.has(t.i)) add.set(t.i, []); add.get(t.i).push({ k: 'h', x: t.t, f: 0, lv: Math.min(6, t.d + 1), lk: 0, e, m: t.m, t: t.t }); }
+    else if (t.m && t.i < blocks.length && !blocks[t.i].m) { blocks[t.i].m = true; blocks[t.i].t = t.t; }
+    if (!taken.has(t.i) || t.page) taken.set(t.i, t.page ? 'page' : 'part');
+  });
+
+  // 3. notes that a note number in the text points to
+  for (const r of refs) { const i = anchors.get(r), b = blocks[i]; if (b && b.k === 'p' && /^[[(]?(?:\d|[*†‡§¶])/.test(unmark(b.x).trim())) b.f |= EP.note; }
+
+  // 4. put it together: new headings go in, "Chapter 1" + "The Beginning" become one heading
+  const starts = new Set([...docs.values()].map(d => d[0])), out = [];
+  blocks.forEach((b, i) => {
+    const fresh = starts.has(i);
+    [...(add.get(i) || []), b].forEach((x, k) => {
+      const p = out[out.length - 1]; if (fresh && k === 0) x.doc = true;
+      if (p && p.k === 'h' && x.k === 'h' && !x.doc && LABEL.test(p.x) && !LABEL.test(x.x) && !(x.e !== undefined && p.e !== undefined)) {
+        p.x = p.x.replace(/[.:]$/, '') + ': ' + x.x; if (x.m) p.m = true; if (x.e !== undefined) { p.e = x.e; p.t = x.t; }
+      } else out.push(x);
+    });
+  });
+
+  // 5. contents pages, indexes and note sections are marked, so they can be skipped
+  for (let i = 0; i < out.length; i++) {
+    const b = out[i], name = [b.x, b.t || ''].map(s => fix(unmark(s)).replace(/[.:]$/, ''));
+    const flag = b.k !== 'h' && !b.m ? 0 : name.some(s => IS_LIST.test(s)) ? EP.list : name.some(s => IS_NOTES.test(s)) ? EP.note : 0;
+    if (flag) for (let j = i; j < out.length; j++) { if (j > i && (out[j].m || !b.m && (out[j].k === 'h' && out[j].lv <= b.lv || out[j].doc))) break; out[j].f |= flag; }
+  }
+  for (let i = 0; i < out.length;) { // a long run of lines that are only links is a contents list too
+    let j = i, n = 0, last = i;
+    while (j < out.length && (j === i || !out[j].doc) && j - last < 2) { if (out[j].lk >= 0.7) { n++; last = j + 1; } j++; }
+    if (n >= 5) { for (let k = i; k < last; k++) out[k].f |= EP.list; i = last; } else i++;
+  }
+
+  // the name in the contents list can say more than the heading: "190" -> "190 A Four-Leaved Clover"
+  for (const b of out) { const a = plain(b.t || ''), h = plain(noNotes(b.x)); b.name = a && a !== h && (b.k !== 'h' || ` ${a} `.includes(` ${h} `)) ? b.t : ''; }
+
+  // 6. pages: an EPUB has none, so count about one printed page of text, starting fresh with every file
+  let p = -1, room = 0;
+  for (const b of out) { if (p < 0 || b.doc && room < EP.pageChars || room <= 0) { p++; room = EP.pageChars; } b.p = p; room -= unmark(b.x).length; }
+  return { blocks: out, pages: p + 1 };
+}
+
+async function readEpub(file, step = () => {}) {
+  const zip = await openZip(file);
+  const box = await zip.text('META-INF/container.xml');
+  let opf = box && attrOf(allOf(parseMarkup(box, 'application/xml'), 'rootfile')[0] || document.createElement('i'), 'full-path');
+  if (!opf || !zip.has(opf)) opf = zip.names.find(n => /\.opf$/i.test(n));
+  if (!opf) throw new Error('This file is not an EPUB book.');
+  const pack = parseMarkup(await zip.text(opf), 'application/xml');
+  const items = new Map();
+  for (const x of allOf(pack, 'item')) items.set(attrOf(x, 'id'), { path: pathOf(opf, attrOf(x, 'href'))[0], type: attrOf(x, 'media-type').toLowerCase(), props: ' ' + attrOf(x, 'properties') + ' ' });
+  const isPage = i => i && (/html|oeb1-document/.test(i.type) || /\.x?html?$/i.test(i.path));
+  const refsIn = allOf(pack, 'itemref'), order = l => l.map(x => items.get(attrOf(x, 'idref'))).filter(isPage);
+  let spine = order(refsIn.filter(x => attrOf(x, 'linear').toLowerCase() !== 'no'));
+  if (!spine.length) spine = order(refsIn);
+  // copy protection: the book's own pages are encrypted (encrypted fonts are harmless)
+  const lock = await zip.text('META-INF/encryption.xml');
+  if (lock) { const enc = new Set(allOf(parseMarkup(lock, 'application/xml'), 'cipherreference').map(x => pathOf('x', attrOf(x, 'URI', 'uri'))[0])); if (spine.some(i => enc.has(i.path))) throw new Error('DRM'); }
+  const text = name => (allOf(pack, name).map(x => fix(x.textContent)).filter(Boolean));
+  const title = text('title')[0] || '', author = text('creator').slice(0, 3).join(', ');
+
+  const blocks = [], docs = new Map(), anchors = new Map(), refs = [];
+  for (let k = 0; k < spine.length; k++) {
+    const it = spine[k]; if (docs.has(it.path)) continue;
+    const from = blocks.length, t = await zip.text(it.path);
+    if (t) { const d = parseMarkup(t, 'application/xhtml+xml'); epubPage(allOf(d, 'body')[0] || d.documentElement, it.path, blocks, anchors, refs); }
+    docs.set(it.path, [from, blocks.length]);
+    if (k % 4 === 3 || k === spine.length - 1) { step((k + 1) / spine.length, `Part ${k + 1} of ${spine.length}`); await new Promise(r => setTimeout(r)); }
+  }
+  // contents list: the EPUB 3 navigation page, or the older NCX file
+  let toc = [];
+  const nav = [...items.values()].find(i => i.props.includes(' nav '));
+  if (nav && zip.has(nav.path)) toc = epubToc(parseMarkup(await zip.text(nav.path), 'application/xhtml+xml'), nav.path, true);
+  if (!toc.length) {
+    const sp = allOf(pack, 'spine')[0], ncx = items.get(sp ? attrOf(sp, 'toc') : '') || [...items.values()].find(i => /ncx/.test(i.type) || /\.ncx$/i.test(i.path));
+    if (ncx && zip.has(ncx.path)) toc = epubToc(parseMarkup(await zip.text(ncx.path), 'application/xml'), ncx.path, false);
+  }
+  const r = epubFinish(blocks, docs, anchors, refs, toc, title);
+
+  // cover picture: named in the book, or the first picture of the first page
+  let pic = [...items.values()].find(i => i.props.includes(' cover-image '));
+  if (!pic) { const m = allOf(pack, 'meta').find(x => attrOf(x, 'name') === 'cover'), v = m ? attrOf(m, 'content') : ''; pic = items.get(v) || [...items.values()].find(i => v && i.path === pathOf(opf, v)[0]); }
+  if (pic && !/^image\//.test(pic.type)) pic = isPage(pic) ? { page: pic.path } : null;
+  if (!pic || pic.page) {
+    const page = pic && pic.page || spine[0] && spine[0].path; pic = null;
+    if (page) { const d = parseMarkup(await zip.text(page), 'application/xhtml+xml'), im = [...allOf(d, 'img'), ...allOf(d, 'image')][0], h = im && attrOf(im, 'src', 'xlink:href', 'href'); if (h) pic = { path: pathOf(page, h)[0] }; }
+  }
+  const art = pic && zip.has(pic.path) ? new Blob([await zip.bytes(pic.path)], { type: pic.type || (/\.svg$/i.test(pic.path) ? 'image/svg+xml' : '') }) : null;
+  return { title, author, art, pages: r.pages, blocks: r.blocks };
+}
+
+// Saved blocks -> what is read aloud with the current settings. Saved as [kind, page, text, flags, name in the contents list].
+function cleanEpub(raw, o) {
+  const rep = { fn: 0, toc: 0 }, out = [];
+  for (const [k, p, t, f, n] of raw.b) {
+    if (f & EP.list && o.toc) { rep.toc++; continue; }
+    if (f & EP.note && o.fn) { rep.fn++; continue; }
+    let x = t;
+    if (o.fn) { rep.fn += (x.match(/\uE000/g) || []).length; x = noNotes(x); } else x = unmark(x);
+    if (o.cite) x = x.replace(/\s?\[\d+(?:\s*[,–-]\s*\d+)*\]/g, '');
+    x = fix(x);
+    if (hasText(x)) out.push({ k, p, x, n });
+  }
+  return { blocks: out, rep };
+}
+
 /* ---------- sentences ---------- */
 const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('en', { granularity: 'sentence' }) : null;
 function chunk(s) {
@@ -472,7 +791,7 @@ let filt = LS.get('kr.filt', 'all');
 const COVERS = ['#1f4e5f', '#7a2e3b', '#3b3f7a', '#6b4a1f', '#2d4a5f', '#5a2e6b', '#7a3e1f', '#26453f'];
 function coverColor(b) { if (b.sample) return '#ffd60a'; let h = 0; for (const ch of b.title || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0; return COVERS[h % COVERS.length]; }
 function coverHTML(b) {
-  const kind = b.sample ? 'Sample guide' : b.audio ? `${IC.hp}Audiobook` : `PDF · ${b.pages} pages`;
+  const kind = b.sample ? 'Sample guide' : b.audio ? `${IC.hp}Audiobook` : `${b.epub ? 'EPUB' : 'PDF'} · ${b.pages} pages`;
   return `<span class="cv${b.sample ? ' sample' : ''}" style="background:${coverColor(b)}">${b.cover ? `<img alt="" src="${esc(b.cover)}">${b.audio ? `<i class="ab" title="Audiobook">${IC.hp}</i>` : ''}` : `<b>${esc(b.title)}</b><span>${kind}</span>`}</span>`;
 }
 function bookMeta(b, f) {
@@ -504,7 +823,7 @@ async function drawLibrary() {
     return `<div class="bk"><button class="cvb" data-a="open" data-id="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${coverHTML(b)}</button>
       ${b.sample ? '' : `<button class="more" data-a="more" data-id="${esc(b.id)}" aria-label="Options for ${esc(b.title)}">${IC.dots}</button>`}
       <h4>${esc(b.title)}</h4>${f ? `<div class="bar"><i style="width:${(f * 100).toFixed(1)}%"></i></div>` : ''}<div class="meta">${esc(bookMeta(b, f))}</div></div>`;
-  }).join('') : `<p class="meta" style="grid-column:1/-1;margin:4px 0">${filt === 'audio' ? 'No audiobooks yet. Tap + to import one made on your Mac.' : 'No PDF books yet. Tap + to import one.'}</p>`;
+  }).join('') : `<p class="meta" style="grid-column:1/-1;margin:4px 0">${filt === 'audio' ? 'No audiobooks yet. Tap + to import one made on your Mac.' : 'No books yet. Tap + to add a PDF or EPUB.'}</p>`;
   drawVoiceCard();
   try { const e = await navigator.storage.estimate(); if (e && e.usage) $('#foot').textContent = `Everything stays on this iPhone · ${Math.max(1, Math.round(e.usage / 1e6))} MB used`; } catch {}
 }
@@ -886,7 +1205,7 @@ async function importAudio(file) {
     const head = new Uint8Array(await file.slice(4, 8).arrayBuffer());
     if (String.fromCharCode(...head) !== 'ftyp') {
       $('#busy').hidden = true;
-      return sheet(`<h2>Not an audiobook file</h2><p>Pick the .m4b file made by pdf2audiobook on your Mac. To add a PDF, tap + and choose PDF book.</p><button class="pri" data-a="close">OK</button>`);
+      return sheet(`<h2>Not an audiobook file</h2><p>Pick the .m4b file made by pdf2audiobook on your Mac. To add a PDF or EPUB, tap + and choose Book.</p><button class="pri" data-a="close">OK</button>`);
     }
     const m = await readM4b(file);
     let sync = null;
@@ -945,10 +1264,14 @@ function setMedia() {
 let markEl = null, spans = [], doneTo = 0, heads = [], seeking = false;
 // Keep the sentence being read in the upper part of the screen (about a fifth of the way down).
 const READ_LINE = 0.2;
+let settle = 0;
 function toReading(el, smooth) {
   const sc = $('#scroll'), r = el.getBoundingClientRect(), box = sc.getBoundingClientRect();
   const top = Math.max(0, sc.scrollTop + (r.top - box.top) - sc.clientHeight * READ_LINE);
-  sc.scrollTo({ top, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+  const far = Math.abs(top - sc.scrollTop) > sc.clientHeight * 1.5;
+  sc.scrollTo({ top, behavior: smooth && !far && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+  // Pages off screen only have estimated heights, so after a long jump look again until the sentence stays in place.
+  if ((far || !smooth) && settle < 12) { settle++; requestAnimationFrame(() => { if (follow && el === markEl) toReading(el, false); }); }
 }
 // Sentences already read turn a little lighter, so the eye finds the highlighted one at once.
 function setDone(i) {
@@ -960,7 +1283,7 @@ function mark(i, smooth = true) {
   if (markEl) markEl.classList.remove('on');
   markEl = spans[i] || null;
   setDone(i);
-  if (markEl) { markEl.classList.add('on'); if (follow) toReading(markEl, smooth); }
+  if (markEl) { markEl.classList.add('on'); settle = 0; if (follow) toReading(markEl, smooth); }
   drawPos();
 }
 const chapterOf = i => (S[i] && S[i].h >= 0 ? heads[S[i].h] : '');
@@ -988,22 +1311,22 @@ function build() {
   let blocks;
   if (book.audio) { blocks = null; rep = null; }
   else if (book.sample) { blocks = book.blocks; rep = null; }
-  else { const r = clean(book.raw, set); blocks = r.blocks; rep = r.rep; }
+  else { const r = book.epub ? cleanEpub(book.raw, set) : clean(book.raw, set); blocks = r.blocks; rep = r.rep; }
   B = []; S = []; heads = [];
   let h = -1;
-  const addBlock = (k, p, texts, times) => {
-    if (k === 'h') { heads.push(texts.join(' ')); h = heads.length - 1; }
+  const addBlock = (k, p, texts, times, name) => {
+    if (k === 'h') { heads.push(name || texts.join(' ')); h = heads.length - 1; }
     const bi = B.length, ids = [];
     texts.forEach((t, j) => { ids.push(S.length); S.push({ t, b: bi, p, h, a: times ? times[j] : 0 }); });
     if (ids.length) B.push({ k, p, s: ids });
   };
   if (book.audio) for (const [k, p, ss] of book.raw) addBlock(k, p - 1, ss.map(x => x[0]), ss.map(x => x[1]));
-  else for (const b of blocks) addBlock(b.k, b.p, split(b.x));
+  else for (const b of blocks) addBlock(b.k, b.p, split(b.x), null, b.n);
   restLeft = new Array(S.length); let acc = 0;
   for (let i = S.length - 1; i >= 0; i--) { acc += S[i].t.length; restLeft[i] = acc; }
   let html = '', lastP = -1;
   for (const b of B) {
-    if (b.p !== lastP) { if (lastP >= 0) html += '</section>'; html += `<section class="pg" data-p="${b.p}">${book.sample ? '' : `<div class="pn">Page ${b.p + 1}</div>`}`; lastP = b.p; }
+    if (b.p !== lastP) { if (lastP >= 0) html += '</section>'; html += `<section class="pg" data-p="${b.p}">${book.sample || book.epub ? '' : `<div class="pn">Page ${b.p + 1}</div>`}`; lastP = b.p; }
     const tag = b.k === 'h' ? 'h2' : 'p';
     html += `<${tag}>` + b.s.map(i => `<span class="s" data-i="${i}"><span>${esc(S[i].t)}</span></span>`).join(' ') + `</${tag}>`;
   }
@@ -1119,7 +1442,7 @@ function askVoice() {
 }
 function addSheet() {
   sheet(`<h2>Add a book <button data-a="close">Cancel</button></h2><div class="list">
-    <label class="row btn" for="file"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 13h6M9 17h6"/></svg><span class="grow"><span>PDF book</span><small>Read aloud with the Kokoro voice</small></span></label>
+    <label class="row btn" for="file"><svg class="i" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 13h6M9 17h6"/></svg><span class="grow"><span>Book (PDF or EPUB)</span><small>Read aloud with the Kokoro voice</small></span></label>
     <label class="row btn" for="afile"><svg class="i" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0116 0v2M4 14h3v6H4zM17 14h3v6h-3z"/></svg><span class="grow"><span>Audiobook (.m4b)</span><small>Made on your Mac, with read-along text</small></span></label></div>`);
 }
 // Quality grades from the Kokoro voice list (only the voices it grades C or better are marked).
@@ -1130,7 +1453,7 @@ function voiceRow(v) {
   return `<div class="row vr ${v[0] === set.voice ? 'sel' : ''}"><button class="row" data-a="vsel" data-v="${v[0]}">${IC.check}<span class="grow"><span>${v[1]}</span><small>${v[2]}</small></span>${g ? `<span class="gr${g === 'A' ? ' a' : ''}">${g}</span>` : ''}</button><button data-a="vprev" data-v="${v[0]}" aria-label="Preview ${v[1]}" style="width:44px;flex:none">${IC.playS}</button></div>`;
 }
 function settingsSheet() {
-  const aud = book && book.audio;
+  const aud = book && book.audio, epub = book && book.epub;
   let voices = '';
   if (aud) voices = `<p class="note" style="margin-top:0">This audiobook was made on your Mac with the ${esc(vname(book.voice || ''))} voice. Speed and text size still work here.</p>`;
   else if (set.engine === 'kokoro') {
@@ -1150,10 +1473,10 @@ function settingsSheet() {
     <h4>Speed and text</h4><div class="list">
       <div class="rng"><button data-a="spdstep" data-v="-0.05" aria-label="Slower"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 3v2"/></svg></button><input id="spd" type="range" min="0.6" max="2" step="0.05" value="${set.speed}" aria-label="Reading speed"><b id="spdv">${set.speed.toFixed(2)}×</b></div>
       <div class="rng"><button data-a="fs" data-v="-1" aria-label="Smaller text" style="font:14px var(--rf)">A</button><input id="fsr" type="range" min="15" max="28" step="1" value="${set.fs}" aria-label="Text size"><button data-a="fs" data-v="1" aria-label="Larger text" style="font:22px var(--rf);width:48px">A</button></div></div>
-    ${aud ? '' : `<h4>PDF clean-up</h4><div class="list">
-      ${tog('opt-hf', 'Skip headers and footers', cnt(rep && rep.hf, 'lines') || 'Book and chapter titles repeated on every page')}
-      ${tog('opt-pn', 'Skip page numbers', cnt(rep && rep.pn, 'page numbers') || 'Numbers at the top or bottom of pages')}
-      ${tog('opt-fn', 'Skip footnotes', cnt(rep && rep.fn, 'lines') || 'Small notes at the bottom of a page, and their markers')}
+    ${aud ? '' : `<h4>Clean-up</h4><div class="list">
+      ${epub ? tog('opt-toc', 'Skip contents and index', cnt(rep && rep.toc, 'lines')) : `${tog('opt-hf', 'Skip headers and footers', cnt(rep && rep.hf, 'lines') || 'Book and chapter titles repeated on every page')}
+      ${tog('opt-pn', 'Skip page numbers', cnt(rep && rep.pn, 'page numbers') || 'Numbers at the top or bottom of pages')}`}
+      ${tog('opt-fn', epub ? 'Skip notes' : 'Skip footnotes', cnt(rep && rep.fn, epub ? 'notes and note numbers' : 'lines') || 'Small notes at the bottom of a page, and their markers')}
       ${tog('opt-cite', 'Skip citation marks', 'Reference numbers such as [12] or [3, 4]')}</div>
     <h4>Performance</h4><div class="seg"><button class="${set.threads === 1 ? 'sel' : ''}" data-a="thr" data-v="1">1 engine</button><button class="${set.threads === 2 ? 'sel' : ''}" data-a="thr" data-v="2">2 engines</button></div>
     <p class="note">Two engines prepare speech about twice as fast but use more memory. Choose one engine on older iPhones.${eng.rtf ? ' ' + speedNote() : ''}</p>`}
@@ -1167,7 +1490,7 @@ function tocSheet() {
   sheet(`<h2>Contents ${DONE}</h2>
     ${book.sample ? '' : `<h4 style="margin-top:6px">Go to page</h4><form class="gp" id="gpf"><input id="gpi" type="number" inputmode="numeric" min="1" max="${book.pages}" placeholder="1 to ${book.pages}" aria-label="Page number"><button class="pri" type="submit">Go</button></form>`}
     <h4>Bookmarks</h4>${bms.length ? `<div class="list">${bms.map((b, k) => `<div class="row vr"><button class="row" data-a="bmgo" data-k="${k}"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--mute)"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span class="grow"><span>${esc(b.snip.trim())}…</span><small>${book.sample ? 'Welcome guide' : 'Page ' + (b.p + 1)}</small></span></button><button data-a="bmdel" data-k="${k}" aria-label="Remove bookmark" style="width:44px;flex:none;color:var(--mute)">${IC.x}</button></div>`).join('')}</div>` : '<p class="note" style="margin-top:0">No bookmarks yet. Open the player and tap Bookmark to save the sentence being read.</p>'}
-    <h4>Sections</h4>${hs.length ? `<div class="list toc">${hs.map(b => `<button class="row ${S[b.s[0]].h === here ? 'sel' : ''}" data-a="jump" data-i="${b.s[0]}">${IC.check}<span class="grow"><span>${esc(b.s.map(i => S[i].t).join(' '))}</span><small>${book.sample ? '' : 'Page ' + (b.p + 1)}</small></span></button>`).join('')}</div>` : '<p class="note" style="margin-top:0">No section headings were found in this book. Use Go to page instead.</p>'}`);
+    <h4>Sections</h4>${hs.length ? `<div class="list toc">${hs.map(b => `<button class="row ${S[b.s[0]].h === here ? 'sel' : ''}" data-a="jump" data-i="${b.s[0]}">${IC.check}<span class="grow"><span>${esc(heads[S[b.s[0]].h])}</span><small>${book.sample ? '' : 'Page ' + (b.p + 1)}</small></span></button>`).join('')}</div>` : '<p class="note" style="margin-top:0">No section headings were found in this book. Use Go to page instead.</p>'}`);
 }
 function diagText() {
   const env = `Kokoro Reader, code ${CODE_V}${NOSW ? ' (offline mode off)' : navigator.serviceWorker && navigator.serviceWorker.controller ? ' (offline mode on)' : ''} · ${navigator.userAgent} · ${navigator.hardwareConcurrency || '?'} cores · secure ${window.isSecureContext} · engines setting ${set.threads} · engine ${eng.state}`;
@@ -1187,6 +1510,50 @@ function sleepSheet() {
 
 /* ---------- import ---------- */
 function busy(txt, f, sub = '') { $('#busy').hidden = false; $('#btxt').textContent = txt; $('#bbar').style.width = (f * 100).toFixed(1) + '%'; $('#bsub').textContent = sub; }
+// The kind of file is read from its first bytes, not from its name.
+async function importBook(file) {
+  let u = new Uint8Array(0);
+  try { u = new Uint8Array(await file.slice(0, 1024).arrayBuffer()); } catch {}
+  const head = String.fromCharCode(...u);
+  if (head.includes('%PDF')) return importPdf(file);
+  if (head.startsWith('PK')) return importEpub(file);
+  if (head.slice(4, 8) === 'ftyp') return importAudio(file);
+  sheet(`<h2>Not a PDF or EPUB</h2><p>Kokoro Reader opens PDF and EPUB books, and audiobooks made on your Mac. Kindle files (AZW, KFX, MOBI) cannot be opened.</p><button class="pri" data-a="close">OK</button>`);
+}
+async function smallCover(art) {
+  if (!art) return '';
+  let im, url = '';
+  try { im = await createImageBitmap(art); } catch {
+    try { url = URL.createObjectURL(art); im = new Image(); im.src = url; await im.decode(); } catch { im = null; }
+  }
+  try {
+    const w = im.width || im.naturalWidth || 600, h = im.height || im.naturalHeight || 800, c = document.createElement('canvas');
+    c.width = 260; c.height = Math.max(1, Math.min(520, Math.round(h / w * 260)));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.75);
+  } catch { return ''; } finally { if (url) URL.revokeObjectURL(url); }
+}
+async function importEpub(file) {
+  try {
+    busy('Opening ' + file.name, 0);
+    const r = await readEpub(file, (f, sub) => busy('Reading the text', f, sub));
+    const chars = r.blocks.reduce((a, b) => a + b.x.length, 0), cover = await smallCover(r.art);
+    $('#busy').hidden = true;
+    if (chars < 200) return sheet(`<h2>No text to read</h2><p>This EPUB seems to hold only pictures of pages, so there is nothing the voice can read.</p><button class="pri" data-a="close">OK</button>`);
+    const id = 'b' + Date.now().toString(36);
+    await iput('raw', id, { v: 1, b: r.blocks.map(b => [b.k, b.p, b.x, b.f, b.name]) });
+    await iput('meta', id, { id, title: r.title || file.name.replace(/\.epub$/i, '').replace(/_+/g, ' '), author: r.author, pages: r.pages, added: Date.now(), cover, chars, epub: true });
+    log(`imported an EPUB: ${r.blocks.length} paragraphs and headings, ${chars} letters`);
+    await openBook(id);
+    if (rep && (rep.fn || rep.toc)) toast(`Skipped: ${[rep.fn ? `${rep.fn} notes and note numbers` : '', rep.toc ? `${rep.toc} contents and index lines` : ''].filter(Boolean).join(', ')}. You can change this in Settings.`, 4200);
+  } catch (e) {
+    $('#busy').hidden = true;
+    const drm = (e && e.message) === 'DRM';
+    log('EPUB import failed: ' + ((e && e.message) || e));
+    sheet(drm ? `<h2>This book is copy protected</h2><p>Its text is locked (DRM), as in many books bought from online stores, so Kokoro Reader cannot read it. EPUB books without protection work.</p><button class="pri" data-a="close">OK</button>`
+      : `<h2>Could not open this EPUB</h2><p>${typeof DecompressionStream === 'undefined' ? 'This iPhone needs iOS 16.4 or newer to open EPUB books.' : esc((e && e.message) || 'The file may be damaged.')}</p><button class="pri" data-a="close">OK</button>`);
+  }
+}
 async function importPdf(file) {
   try {
     busy('Opening ' + file.name, 0);
@@ -1224,7 +1591,7 @@ async function importPdf(file) {
     sheet(`<h2>Could not open this PDF</h2><p>${/password/i.test(e && e.message) ? 'It is protected with a password.' : esc((e && e.message) || 'The file may be damaged.')}</p><button class="pri" data-a="close">OK</button>`);
   }
 }
-$('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; closeSheet(); if (f) importPdf(f); });
+$('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; closeSheet(); if (f) importBook(f); });
 
 /* ---------- events ---------- */
 const ACT = {
@@ -1319,7 +1686,7 @@ try {
   if ('serviceWorker' in navigator && NOSW) { navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())); caches.keys().then(ks => ks.forEach(k => caches.delete(k))); log('offline mode turned off for testing (?nosw)'); }
   else if ('serviceWorker' in navigator && !/(^|\.)claude(usercontent)?\.(ai|com)$/.test(location.hostname)) navigator.serviceWorker.register('sw.js').then(() => log('offline mode on'), e => log('offline mode could not start: ' + e.message));
 } catch {}
-window.KR_TEST = { get cur() { return cur; }, get playing() { return playing; }, get waiting() { return waiting; }, get clips() { return cache.size; }, get rtf() { return eng.rtf; }, SLEEP };
+window.KR_TEST = { get cur() { return cur; }, get playing() { return playing; }, get waiting() { return waiting; }, get clips() { return cache.size; }, get rtf() { return eng.rtf; }, SLEEP, readEpub };
 log(`opened · ${navigator.userAgent} · ${navigator.hardwareConcurrency || '?'} cores · secure context ${window.isSecureContext}`);
 drawLabels();
 setInterval(() => { if (SLEEP.mode === 1) { checkSleep(); if (!$('#np').hidden) drawSleep(); } }, 1000);

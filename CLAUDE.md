@@ -1,7 +1,7 @@
 # Kokoro Reader: notes for Claude
 
-Kokoro Reader is a personal iPhone web app that reads PDF books aloud with the Kokoro-82M voice,
-fully on the device. A companion Mac script turns PDFs into `.m4b` audiobooks that the app can
+Kokoro Reader is a personal iPhone web app that reads PDF and EPUB books aloud with the Kokoro-82M voice,
+fully on the device. A companion Mac script turns them into `.m4b` audiobooks that the app can
 play with read-along highlighting. This file is the hand-over for new sessions: read it first.
 
 ## Working with the owner
@@ -25,7 +25,7 @@ play with read-along highlighting. This file is the hand-over for new sessions: 
 | `lib/` | Vendored libraries: `ort.wasm.min.js` + `ort-wasm-simd-threaded.{js,wasm}` (onnxruntime-web 1.20.1), `phonemizer.js` (1.2.1, eSpeak NG), `pdf.min.js` + `pdf.worker.min.js` (pdfjs-dist 3.11.174) |
 | `model/kokoro-int8.part0-3.wasm` | Kokoro v1.0 int8 ONNX model (92,361,271 bytes) in 4 parts |
 | `voices/*.wasm` | 28 English voices (af_, am_, bf_, bm_), float32 [510, 256] each |
-| `tools/pdf2audiobook.py` | Mac converter, PDF to `.m4b` (see below). Not deployed |
+| `tools/pdf2audiobook.py` | Mac converter, PDF or EPUB to `.m4b` (see below). Not deployed |
 | `tools/README.md` | How to run the converter |
 | `.github/workflows/deploy.yml` | CI/CD to GitHub Pages |
 
@@ -49,15 +49,16 @@ header. Keep this format: it works on both hosts. To rebuild, wrap the raw bytes
 ## How the app works (`index.html`)
 
 Script sections, in order: helpers, storage, settings, sample book, PDF extraction, clean-up,
-sentences, library, voice engine, playback queue, iPhone voice fallback, transport, audiobooks,
+EPUB books, sentences, library, voice engine, playback queue, iPhone voice fallback, transport, audiobooks,
 reader, now playing, bookmarks, sleep timer, sheets, import, events, boot. The whole script sits
 in one `{ }` block; `window.KR_TEST` exposes `cur`, `playing`, `waiting` and `SLEEP` for tests only.
 
 **Storage (keep keys and shapes compatible, people have data saved):**
 - IndexedDB `kokoro-reader` v1, stores `meta`, `raw`, `files` (with in-memory fallback).
-  - `meta[id]`: `{id, title, pages, added, opened?, cover (JPEG data URL), chars, n (sentences), audio?, voice?, dur?}`
+  - `meta[id]`: `{id, title, pages, added, opened?, cover (JPEG data URL), chars, n (sentences), audio?, voice?, dur?, epub?, author?}`
   - `raw[id]`: PDF books: per page `{w, h, l: [[text, x, yFromTop, fontSize, width], ...]}`.
-    Audiobooks: the sync `blocks` array (below).
+    EPUB books: `{v: 1, b: [[kind, page, text, flags, name], ...]}` (flags 1 note, 2 contents or index;
+    U+E000 to U+E001 in the text wrap a note number). Audiobooks: the sync `blocks` array (below).
   - `files`: `model:kokoro-int8-v2` (ArrayBuffer, exactly 92,361,271 bytes), `voice:<id>` (ArrayBuffer),
     `audio:<bookId>` (Blob). Older versions saved the model as a Blob under `model:kokoro-int8-v1`;
     `storedModel()` moves a good one over and deletes the old key.
@@ -77,6 +78,17 @@ footnotes, citations `[12]`, contents dot leaders, drop caps, hyphen rejoin usin
 the whole book, paragraph rebuild, headings by font size) then `split()` (Intl.Segmenter
 sentences, long ones chunked under 260 chars) then rendered as `<span class="s" data-i>`.
 
+**EPUB pipeline:** `importBook()` looks at the first bytes (PDF, zip or m4b). `readEpub()` has a small zip
+reader (`DecompressionStream`, iOS 16.4+, no library), reads the OPF spine in order and turns each page into
+blocks with `epubPage()`. `epubFinish()` then uses the book's contents list (nav or NCX): every entry gets a
+heading (plain title paragraphs become headings, picture titles are filled in), `m` marks chapters
+(`epubMajors()`: top level, plus entries inside parts), and contents lists, indexes and notes get flags.
+Everything is saved; `cleanEpub()` applies the switches (`fn`, `cite`, `toc`) when a book opens. Pages do not
+exist in an EPUB, so one page is about 1,800 letters. DRM books are refused with a clear message.
+**The converter has the same rules in Python (`epub_page`, `epub_finish`, ...). Change both together.** Check:
+run `KR_TEST.readEpub(file)` and `read_epub(path)` on the same books and compare the blocks; they matched on
+all of the IDPF sample books (github.com/IDPF/epub3-samples, release 20230704) and on hand-made EPUB 2 files.
+
 **Playback (Kokoro):** each sentence becomes a WAV blob played by one `HTMLAudioElement`. `pump()`
 keeps up to `AHEAD = 6` sentences in flight across the workers. `epoch` invalidates cached audio
 when voice or speed change. iOS needs the first `play()` inside a tap, so `play()` starts a
@@ -89,12 +101,13 @@ sentence. Sync JSON written by the converter:
 `{kokoroReader: 1, title, author, voice, pages, duration (ms), blocks: [[kind "h"|"p", page (1-based), [[sentence, startMs], ...]], ...]}`
 
 **Reading position:** `toReading()` keeps the current sentence at `READ_LINE = 0.2` of the
-scroll area height (near the top, as the owner asked).
+scroll area height (near the top, as the owner asked). Off-screen pages only have estimated heights
+(`content-visibility`), so after a long jump it measures again for a few frames until it is in place.
 
 **Design (redesign of 2026-12-21, approved by the owner):** Apple Books / Music style. System font for
 UI, Literata for book text, yellow `#ffd60a` accent, highlighter `--hi`, light and dark via
 `light-dark()` tokens in `:root` and `data-theme`. Screens:
-- Library: large title, round + button (opens the Add a book sheet: PDF book or Audiobook .m4b),
+- Library: large title, round + button (opens the Add a book sheet: Book (PDF or EPUB) or Audiobook .m4b),
   voice status pill or download card, Continue card for `kr.last`, filter tabs, 3-column shelf.
   Books without a cover image get a typographic cover coloured from the title (`coverColor()`);
   audiobooks with a cover get a headphones badge.
@@ -121,11 +134,13 @@ The design demo is a Claude Design canvas: https://claude.ai/artifact/QLGsGoE2xs
 ## Converter: `tools/pdf2audiobook.py`
 
 Run with uv (inline script metadata, Python 3.13): `uv run tools/pdf2audiobook.py "Book.pdf"`.
-Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310`, `--engine kokoro|fish`,
+Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310` (PDF),
+`--chapters 3-14`, `--engine kokoro|fish`,
 `--ref-audio` + `--ref-text`, `--keep-headers/--keep-page-numbers/--keep-footnotes/--keep-citations`,
 `--list-voices`, `--bitrate`.
 
-- Extraction with PyMuPDF; the same clean-up rules as the app, plus newer ones (below).
+- EPUB: see the EPUB pipeline above; chapters come from the book's contents list. Also reads unpacked
+  `.epub` folders. PDF: extraction with PyMuPDF; the same clean-up rules as the app, plus newer ones (below).
 - Chapters: if 3 or more headings look like CHAPTER/PART/Introduction/Notes etc. (`MAJOR`), only
   those start chapters; other headings stay inside. Contents and index are always skipped, and
   notes/bibliography are skipped unless footnotes are kept. Tiny sections merge into the next.

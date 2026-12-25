@@ -1,6 +1,6 @@
 # pdf2audiobook
 
-Turns a PDF book into an audiobook (`.m4b` with chapters) on your Mac. The file also carries the
+Turns a PDF or EPUB book into an audiobook (`.m4b` with chapters) on your Mac. The file also carries the
 text timings, so Kokoro Reader can highlight each sentence while it plays (Import audiobook).
 
 This folder is kept in the repository but is not published to the website: the deploy workflow
@@ -16,8 +16,16 @@ uv run tools/pdf2audiobook.py "My Book.pdf" --preview        # first ~3 minutes
 uv run tools/pdf2audiobook.py "My Book.pdf"                  # whole book, Kokoro voice af_heart
 uv run tools/pdf2audiobook.py "My Book.pdf" --engine fish    # Fish Audio S2 Pro: more natural, slower
 uv run tools/pdf2audiobook.py "My Book.pdf" --engine fish --batch 16   # how many passages to speak together
+uv run tools/pdf2audiobook.py "My Book.epub"                 # EPUB works the same way
 uv run tools/pdf2audiobook.py --list-voices
 ```
+
+**EPUB or PDF?** Use the EPUB when you have both: its text is clean and its chapters are the real ones.
+Contents lists, indexes and notes are left out (`--keep-footnotes` keeps the notes). Books with copy
+protection (DRM), as sold by many stores, cannot be read.
+
+`--text-only` also prints the numbered chapter list. `--chapters 3-14` then makes only those chapters.
+`--pages` is for PDF files.
 
 Useful options: `--voice bm_george`, `--speed 1.1`, `--pages 9-310`,
 `--ref-audio voice.wav --ref-text "exact words"` (fish engine: use any narrator voice).
