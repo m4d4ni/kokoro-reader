@@ -15,10 +15,16 @@ uv run tools/pdf2audiobook.py "My Book.pdf" --text-only      # check the cleaned
 uv run tools/pdf2audiobook.py "My Book.pdf" --preview        # first ~3 minutes
 uv run tools/pdf2audiobook.py "My Book.pdf"                  # whole book, Kokoro voice af_heart
 uv run tools/pdf2audiobook.py "My Book.pdf" --engine fish    # Fish Audio S2 Pro: more natural, slower
+uv run tools/pdf2audiobook.py "My Book.pdf" --engine fish --batch 16   # how many passages to speak together
 uv run tools/pdf2audiobook.py --list-voices
 ```
 
 Useful options: `--voice bm_george`, `--speed 1.1`, `--pages 9-310`,
 `--ref-audio voice.wav --ref-text "exact words"` (fish engine: use any narrator voice).
+
+`--batch N` (fish engine) speaks N passages together on one copy of the model. Default: 16 on a Mac with
+24 GB of memory or more, otherwise 8. Measured on a 24 GB M5: one at a time 1.08x real time, 4: 2.8x, 8: 4.1x
+(9.6 GB), 16: 5.3x (11 GB). Two separate copies in parallel were slower (0.46x). `fish_speed_test.py`
+repeats that test.
 
 If a run stops, run the same command again: finished chapters are kept.

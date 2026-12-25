@@ -6,3 +6,5 @@
 *.txt
 !README.txt
 .*.audiobook-work/
+__pycache__/
+fish-speed-test/

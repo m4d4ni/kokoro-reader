@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Kokoro speed test</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2f2f7,#000);--card:light-dark(#fff,#1c1c1e);--ink:light-dark(#141416,#f5f5f7);--mute:light-dark(#6c6c72,#98989f);--line:light-dark(#e3e3e8,#2c2c2e);--y:#ffd60a;--good:#1f9d55;--bad:#e5372b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:640px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px 60px}
+h1{font-size:30px;margin:10px 4px 4px;letter-spacing:-.02em}
+.sub{margin:0 4px 18px;color:var(--mute)}
+.card{background:var(--card);border-radius:16px;padding:16px;margin:0 0 14px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 10px;font-weight:600}
+.test{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.test:first-of-type{border-top:0;padding-top:2px}
+.test div{flex:1}.test b{display:block}.test small{color:var(--mute);font-size:13px}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:10px 16px;background:var(--ink);color:var(--card);cursor:pointer}
+button.sec{background:var(--line);color:var(--ink)}
+button:disabled{opacity:.4}
+#all{width:100%;margin-top:12px;background:var(--y);color:#141416;padding:14px}
+.st{font-size:13px;color:var(--mute);margin-top:2px;min-height:1em}
+.bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;width:0;background:var(--y)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 4px;border-top:1px solid var(--line)}th{color:var(--mute);font-weight:500;font-size:12px}
+td.n{text-align:right}th.n{text-align:right}
+.sum{display:grid;gap:8px}
+.sum div{display:flex;justify-content:space-between;align-items:baseline;padding:10px 12px;border-radius:12px;background:var(--bg)}
+.sum b{font-size:22px;font-variant-numeric:tabular-nums}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.play{padding:4px 10px;font-size:13px;border-radius:8px}
+h3{font-size:16px;margin:16px 0 4px}
+pre{font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;background:var(--bg);border-radius:12px;padding:12px;max-height:40vh;overflow:auto;margin:0 0 12px;user-select:text;-webkit-user-select:text}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>Kokoro speed test</h1>
+  <p class="sub">Compares how fast this phone makes the Heart voice with and without WebGPU (the graphics chip). Your app and its books are not changed.</p>
+
+  <section class="card"><h2>This device</h2><div id="dev">Checking…</div></section>
+
+  <section class="card">
+    <h2>Tests</h2>
+    <div class="test"><div><b>1. Without WebGPU</b><small>What the app does today: compressed model on the processor. Uses the voice already on this phone.</small><div class="st" id="st-cpu"></div><div class="bar"><i id="bar-cpu"></i></div></div><button data-run="cpu">Run</button></div>
+    <div class="test"><div><b>2. WebGPU, half-size model</b><small>163 MB download, only the first time</small><div class="st" id="st-gpu16"></div><div class="bar"><i id="bar-gpu16"></i></div></div><button data-run="gpu16">Run</button></div>
+    <div class="test"><div><b>3. WebGPU, full model</b><small>326 MB download, only the first time</small><div class="st" id="st-gpu32"></div><div class="bar"><i id="bar-gpu32"></i></div></div><button data-run="gpu32">Run</button></div>
+    <button id="all">Run all three</button>
+    <p class="note">Keep this screen open while it runs. Use Wi-Fi for the downloads. The first run of each test includes setting up, which is timed separately.</p>
+  </section>
+
+  <section class="card"><h2>Results</h2><div class="sum" id="sum"><div><span>No results yet</span></div></div><div id="res"></div></section>
+
+  <section class="card">
+    <h2>Log</h2>
+    <pre id="log"></pre>
+    <div class="row"><button id="copy">Copy results</button><button class="sec" id="clear">Delete test downloads</button></div>
+  </section>
+</main>
+
+<script type="module">
+// Safari (26.4 and older) cannot loop over a ReadableStream with for await; the eSpeak library needs it.
+if (typeof ReadableStream !== 'undefined' && !ReadableStream.prototype[Symbol.asyncIterator]) {
+  ReadableStream.prototype[Symbol.asyncIterator] = async function* () {
+    const r = this.getReader();
+    try { for (;;) { const { done, value } = await r.read(); if (done) return; yield value; } } finally { r.releaseLock(); }
+  };
+}
+
+const $ = s => document.querySelector(s);
+const T0 = performance.now(), LOG = [];
+// The log is kept on the phone, because Safari reloads the page if a big model uses up its memory.
+const KEEP = 'kr-speedtest';
+let RUNNING = '';
+const keep = () => { try { localStorage.setItem(KEEP, JSON.stringify({ log: LOG.slice(-150), running: RUNNING })); } catch {} };
+try {
+  const old = JSON.parse(localStorage.getItem(KEEP) || 'null');
+  if (old && old.log && old.log.length) {
+    LOG.push(...old.log);
+    if (old.running) LOG.push(`!!! the page stopped during: ${old.running} (most likely not enough memory)`);
+    LOG.push('=== page opened again ===');
+  }
+} catch {}
+function log(m) { LOG.push(`${((performance.now() - T0) / 1000).toFixed(1)}s  ${m}`); keep(); $('#log').textContent = LOG.join('\n'); $('#log').scrollTop = 1e9; }
+window.addEventListener('error', e => log('page error: ' + e.message));
+window.addEventListener('unhandledrejection', e => log('page error: ' + ((e.reason && e.reason.message) || e.reason)));
+// ONNX Runtime reports parts of the model that cannot run on the graphics chip as warnings: keep them.
+for (const k of ['warn', 'error']) { const f = console[k].bind(console); console[k] = (...a) => { f(...a); const t = a.map(String).join(' '); if (/onnx|ort|webgpu|EP|node|kernel/i.test(t)) log(`${k}: ${t.slice(0, 300)}`); }; }
+
+const SR = 24000, STYLE_DIM = 256;
+const HF = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/';
+const TESTS = {
+  cpu:   { name: 'Without WebGPU' },
+  gpu16: { name: 'WebGPU, half-size', url: HF + 'model_fp16.onnx', mb: 163 },
+  gpu32: { name: 'WebGPU, full', url: HF + 'model.onnx', mb: 326 },
+};
+// Real sentences of different lengths (Alice's Adventures in Wonderland, public domain).
+const WARMUP = 'Down, down, down.';
+const SENTENCES = [
+  'Alice was not a bit hurt.',
+  'Either the well was very deep, or she fell very slowly, for she had plenty of time as she went down to look about her.',
+  'There was nothing so very remarkable in that; nor did Alice think it so very much out of the way to hear the Rabbit say to itself, "Oh dear! Oh dear! I shall be late!"',
+  'So she was considering in her own mind (as well as she could, for the hot day made her feel very sleepy and stupid), whether the pleasure of making a daisy-chain would be worth the trouble of getting up and picking the daisies, when suddenly a White Rabbit with pink eyes ran close by her.',
+];
+// ?quick: one short sentence only (for checking the page works, not for measuring)
+if (/[?&]quick\b/.test(location.search)) SENTENCES.splice(1);
+const VOCAB = {";":1,":":2,",":3,".":4,"!":5,"?":6,"—":9,"…":10,"\"":11,"(":12,")":13,"“":14,"”":15," ":16,"̃":17,"ʣ":18,"ʥ":19,"ʦ":20,"ʨ":21,"ᵝ":22,"ꭧ":23,"A":24,"I":25,"O":31,"Q":33,"S":35,"T":36,"W":39,"Y":41,"ᵊ":42,"a":43,"b":44,"c":45,"d":46,"e":47,"f":48,"h":50,"i":51,"j":52,"k":53,"l":54,"m":55,"n":56,"o":57,"p":58,"q":59,"r":60,"s":61,"t":62,"u":63,"v":64,"w":65,"x":66,"y":67,"z":68,"ɑ":69,"ɐ":70,"ɒ":71,"æ":72,"β":75,"ɔ":76,"ɕ":77,"ç":78,"ɖ":80,"ð":81,"ʤ":82,"ə":83,"ɚ":85,"ɛ":86,"ɜ":87,"ɟ":90,"ɡ":92,"ɥ":99,"ɨ":101,"ɪ":102,"ʝ":103,"ɯ":110,"ɰ":111,"ŋ":112,"ɳ":113,"ɲ":114,"ɴ":115,"ø":116,"ɸ":118,"θ":119,"œ":120,"ɹ":123,"ɾ":125,"ɻ":126,"ʁ":128,"ɽ":129,"ʂ":130,"ʃ":131,"ʈ":132,"ʧ":133,"ʊ":135,"ʋ":136,"ʌ":138,"ɣ":139,"ɤ":140,"χ":142,"ʎ":143,"ʒ":147,"ʔ":148,"ˈ":156,"ˌ":157,"ː":158,"ʰ":162,"ʲ":164,"↓":169,"→":171,"↗":172,"↘":173,"ᵻ":177};
+const tokenize = ph => [...ph].map(c => VOCAB[c]).filter(v => v !== undefined);
+
+// The app's own text-to-sounds code and processor engine, so test 1 is exactly what the app does.
+const core = await import('../kokoro-core.js?v=speedtest');
+
+// ---------- device ----------
+let adapterInfo = 'not available';
+async function device() {
+  const ua = navigator.userAgent, lines = [`<b>${/iPhone|iPad/.test(ua) ? 'iPhone or iPad' : /Mac/.test(ua) ? 'Mac' : 'Device'}</b> · ${navigator.hardwareConcurrency || '?'} cores`];
+  if (!('gpu' in navigator)) { lines.push('<span class="bad">WebGPU is not available in this browser.</span> Tests 2 and 3 cannot run.'); adapterInfo = 'WebGPU missing'; }
+  else {
+    try {
+      const a = await navigator.gpu.requestAdapter();
+      if (!a) { lines.push('<span class="bad">WebGPU is present but no graphics adapter was given.</span>'); adapterInfo = 'no adapter'; }
+      else {
+        const i = a.info || {};
+        adapterInfo = `${i.vendor || '?'} ${i.architecture || ''} ${i.description || ''}`.trim() + ` · f16 ${a.features.has('shader-f16') ? 'yes' : 'no'} · max buffer ${Math.round(a.limits.maxBufferSize / 1048576)} MB`;
+        lines.push(`<span class="good">WebGPU available</span> · ${adapterInfo}`);
+      }
+    } catch (e) { lines.push('WebGPU check failed: ' + e.message); adapterInfo = 'check failed'; }
+  }
+  $('#dev').innerHTML = lines.join('<br>');
+  log(`device: ${ua} · ${navigator.hardwareConcurrency || '?'} cores · WebGPU: ${adapterInfo}`);
+}
+
+// ---------- files ----------
+function payload(u) { // the app ships model and voice files inside .wasm containers
+  let o = 8;
+  const leb = () => { let r = 0, s = 0, b; do { b = u[o++]; r += (b & 127) * 2 ** s; s += 7; } while (b & 128); return r; };
+  if (u[0] !== 0 || u[1] !== 0x61 || u[o++] !== 0) throw new Error('bad container file');
+  const size = leb(), start = o, nl = leb(); o += nl;
+  return [o, start + size];
+}
+async function fetchWrapped(url) { const u = new Uint8Array(await (await fetch(url)).arrayBuffer()); const [s, e] = payload(u); return u.slice(s, e).buffer; }
+let voiceBuf = null;
+async function voice() { if (!voiceBuf) voiceBuf = await fetchWrapped('../voices/af_heart.wasm'); return voiceBuf; }
+
+// The compressed model the app already saved on this phone (same site), read without changing anything.
+function appModel() {
+  return new Promise(res => {
+    let req;
+    try { req = indexedDB.open('kokoro-reader', 1); } catch { return res(null); }
+    req.onupgradeneeded = e => { e.target.transaction.abort(); }; // the app has no data here: create nothing
+    req.onerror = () => res(null);
+    req.onsuccess = () => {
+      const db = req.result;
+      try {
+        const g = db.transaction('files').objectStore('files').get('model:kokoro-int8-v2');
+        g.onsuccess = () => { db.close(); res(g.result instanceof ArrayBuffer && g.result.byteLength === 92361271 ? g.result : null); };
+        g.onerror = () => { db.close(); res(null); };
+      } catch { db.close(); res(null); }
+    };
+  });
+}
+async function cpuModel(st) {
+  const saved = await appModel();
+  if (saved) { log('using the compressed model already saved by the app'); return saved; }
+  log('the app has no saved model here, downloading the compressed model (92 MB)');
+  const out = new Uint8Array(92361271); let at = 0;
+  for (let k = 0; k < 4; k++) { st(`Downloading part ${k + 1} of 4…`); const b = new Uint8Array(await fetchWrapped(`../model/kokoro-int8.part${k}.wasm`)); out.set(b, at); at += b.length; }
+  return out.buffer;
+}
+// Big models are downloaded once into this page's own cache, with progress.
+async function gpuModel(t, st, bar) {
+  const c = await caches.open('kokoro-speed-test');
+  const hit = await c.match(t.url);
+  if (hit) { st('Loading the saved model…'); log(`${t.name}: model found in the test cache`); return new Uint8Array(await hit.arrayBuffer()); }
+  st(`Downloading ${t.mb} MB…`); log(`${t.name}: downloading ${t.url}`);
+  const t1 = performance.now();
+  const r = await fetch(t.url);
+  if (!r.ok) throw new Error(`download failed (${r.status})`);
+  const len = Number(r.headers.get('content-length')) || 0;
+  let buf = new Uint8Array(len || t.mb * 1048576 * 1.05), at = 0;
+  const rd = r.body.getReader();
+  for (;;) {
+    const { done, value } = await rd.read(); if (done) break;
+    if (at + value.length > buf.length) { const n = new Uint8Array(Math.max(buf.length * 1.25, at + value.length)); n.set(buf.subarray(0, at)); buf = n; }
+    buf.set(value, at); at += value.length;
+    const p = at / (len || t.mb * 1e6); bar.style.width = Math.min(100, p * 100).toFixed(1) + '%';
+    st(`Downloading ${Math.round(at / 1e6)} of ${len ? Math.round(len / 1e6) : t.mb} MB…`);
+  }
+  if (len && at !== len) throw new Error('the download was cut off');
+  const bytes = at === buf.length ? buf : buf.slice(0, at);
+  log(`${t.name}: downloaded ${Math.round(at / 1e6)} MB in ${((performance.now() - t1) / 1000).toFixed(0)} s`);
+  try { await c.put(t.url, new Response(bytes)); } catch (e) { log('could not keep the model for next time: ' + e.message); }
+  return bytes;
+}
+
+// ---------- audio ----------
+function trim(a) { // same trimming as the app, so speech seconds compare fairly
+  const th = 0.004, pad = Math.round(SR * 0.04);
+  let s = 0, e = a.length - 1;
+  while (s < a.length && Math.abs(a[s]) < th) s++;
+  while (e > s && Math.abs(a[e]) < th) e--;
+  return a.slice(Math.max(0, s - pad), Math.min(a.length, e + pad));
+}
+function wav(f) {
+  const b = new ArrayBuffer(44 + f.length * 2), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + f.length * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, SR, true); v.setUint32(28, SR * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, f.length * 2, true);
+  for (let i = 0; i < f.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, f[i])) * 32767, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+const player = new Audio();
+function play(url) { player.pause(); player.src = url; player.play().catch(e => log('could not play: ' + e.message)); }
+
+// ---------- engines ----------
+// Test 1 runs the app's own voice engine worker, exactly as the app does (one engine).
+async function makeCpu(st) {
+  const bytes = await cpuModel(st);
+  st('Starting the engine…');
+  const t1 = performance.now();
+  const w = new Worker(new URL('../tts-worker.js?v=speedtest', location.href), { type: 'module' });
+  const waits = new Map(); let seq = 0, readyRes, readyRej;
+  const ready = new Promise((a, b) => { readyRes = a; readyRej = b; });
+  w.onmessage = e => {
+    const m = e.data;
+    if (m.type === 'ready') readyRes();
+    else if (m.type === 'log') log('engine: ' + m.text);
+    else if (m.type === 'audio' && waits.has(m.id)) { waits.get(m.id)[0](m.pcm); waits.delete(m.id); }
+    else if (m.type === 'error') { if (waits.has(m.id)) { waits.get(m.id)[1](new Error(m.message)); waits.delete(m.id); } else readyRej(new Error(m.message)); }
+  };
+  w.onerror = e => readyRej(new Error(e.message || 'the engine failed to load'));
+  w.postMessage({ type: 'init', buf: bytes }, [bytes]);
+  await ready;
+  w.postMessage({ type: 'voice', name: 'af_heart', buf: (await voice()).slice(0) });
+  log(`Without WebGPU: engine ready in ${((performance.now() - t1) / 1000).toFixed(1)} s`);
+  return {
+    say: text => new Promise((res, rej) => { const id = 'c' + (++seq); waits.set(id, [res, rej]); w.postMessage({ type: 'gen', id, text, voice: 'af_heart', speed: 1 }); }),
+    release: () => w.terminate(),
+  };
+}
+let ortGpu = null;
+async function makeGpu(t, st, bar) {
+  if (!('gpu' in navigator)) throw new Error('WebGPU is not available in this browser');
+  if (!ortGpu) {
+    ortGpu = await import('./ort/ort.webgpu.min.mjs');
+    ortGpu.env.wasm.numThreads = 1;
+    ortGpu.env.wasm.wasmPaths = new URL('./ort/', location.href).href;
+    ortGpu.env.logLevel = 'warning';
+  }
+  let bytes = await gpuModel(t, st, bar);
+  st('Starting the engine on the graphics chip…');
+  const t1 = performance.now();
+  const s = await ortGpu.InferenceSession.create(bytes, { executionProviders: ['webgpu'], graphOptimizationLevel: 'all' });
+  bytes = null;
+  log(`${t.name}: engine ready in ${((performance.now() - t1) / 1000).toFixed(1)} s (inputs ${s.inputNames.join(', ')})`);
+  const idName = s.inputNames.includes('input_ids') ? 'input_ids' : 'tokens';
+  const style = new Float32Array(await voice());
+  return {
+    async say(text) {
+      const ids = tokenize(await core.toPhonemes(text, 'a')).slice(0, 510);
+      const n = ids.length;
+      const feeds = {
+        [idName]: new ortGpu.Tensor('int64', BigInt64Array.from([0, ...ids, 0].map(BigInt)), [1, n + 2]),
+        style: new ortGpu.Tensor('float32', style.slice(n * STYLE_DIM, (n + 1) * STYLE_DIM), [1, STYLE_DIM]),
+        speed: new ortGpu.Tensor('float32', new Float32Array([1]), [1]),
+      };
+      const out = await s.run(feeds);
+      const a = out[s.outputNames[0]];
+      const data = a.data instanceof Float32Array ? a.data : Float32Array.from(a.data);
+      return trim(data);
+    },
+    release: () => s.release(),
+  };
+}
+
+// ---------- running a test ----------
+const results = {};
+let busy = false, lock = null;
+async function run(id) {
+  const t = TESTS[id], st = m => { $('#st-' + id).textContent = m; }, bar = $('#bar-' + id);
+  RUNNING = t.name; log(`--- ${t.name} ---`);
+  bar.style.width = '0%';
+  let eng = null;
+  try {
+    eng = id === 'cpu' ? await makeCpu(st) : await makeGpu(t, st, bar);
+    st('Warming up…');
+    const w0 = performance.now(); await eng.say(WARMUP); const warm = (performance.now() - w0) / 1000;
+    log(`${t.name}: first run (setting up) ${warm.toFixed(1)} s`);
+    const rows = [];
+    for (let k = 0; k < SENTENCES.length; k++) {
+      st(`Sentence ${k + 1} of ${SENTENCES.length}…`); bar.style.width = (k / SENTENCES.length * 100) + '%';
+      const t1 = performance.now(); const pcm = await eng.say(SENTENCES[k]); const sec = (performance.now() - t1) / 1000;
+      const t2 = performance.now(); await eng.say(SENTENCES[k]); const again = (performance.now() - t2) / 1000;
+      const speech = pcm.length / SR;
+      rows.push({ k, speech, sec, again, url: wav(pcm), letters: SENTENCES[k].length });
+      log(`${t.name}: sentence ${k + 1} (${SENTENCES[k].length} letters): ${speech.toFixed(1)} s of speech in ${sec.toFixed(1)} s (${(speech / sec).toFixed(2)}x), again ${again.toFixed(1)} s`);
+    }
+    bar.style.width = '100%';
+    const speech = rows.reduce((a, r) => a + r.speech, 0), time = rows.reduce((a, r) => a + r.sec, 0);
+    results[id] = { rows, warm, x: speech / time };
+    st(`Done: ${(speech / time).toFixed(2)}x real time`);
+    log(`${t.name}: overall ${(speech / time).toFixed(2)}x real time`);
+  } catch (e) {
+    results[id] = { err: (e && e.message) || String(e) };
+    st('Failed: ' + results[id].err); log(`${t.name} failed: ${results[id].err}`);
+  } finally {
+    RUNNING = ''; keep();
+    try { if (eng) await eng.release(); } catch {}
+    draw();
+  }
+}
+function verdict(x) { return x >= 1.2 ? '<span class="good">faster than real time</span>' : x >= 1 ? 'just about real time' : '<span class="bad">slower than real time</span>'; }
+function draw() {
+  const ids = Object.keys(TESTS).filter(id => results[id]);
+  $('#sum').innerHTML = ids.length ? ids.map(id => { const r = results[id]; return `<div><span>${TESTS[id].name}<br><small>${r.err ? '<span class="bad">' + r.err + '</span>' : verdict(r.x)}</small></span><b>${r.err ? '–' : r.x.toFixed(2) + 'x'}</b></div>`; }).join('') : '<div><span>No results yet</span></div>';
+  $('#res').innerHTML = ids.filter(id => !results[id].err).map(id => {
+    const r = results[id];
+    return `<h3>${TESTS[id].name}</h3><table><tr><th>Sentence</th><th class="n">Speech</th><th class="n">Made in</th><th class="n">Speed</th><th></th></tr>` +
+      r.rows.map(x => `<tr><td>${x.k + 1} (${x.letters} letters)</td><td class="n">${x.speech.toFixed(1)} s</td><td class="n">${x.sec.toFixed(1)} s</td><td class="n">${(x.speech / x.sec).toFixed(2)}x</td><td><button class="play sec" data-url="${x.url}">Play</button></td></tr>`).join('') +
+      `</table><p class="note">Setting up (first run): ${r.warm.toFixed(1)} s.</p>`;
+  }).join('');
+}
+async function guard(fn) {
+  if (busy) return; busy = true;
+  document.querySelectorAll('button[data-run],#all').forEach(b => b.disabled = true);
+  try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+  try { await fn(); } finally { busy = false; document.querySelectorAll('button[data-run],#all').forEach(b => b.disabled = false); try { await lock?.release(); } catch {} }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.run) guard(() => run(b.dataset.run));
+  else if (b.id === 'all') guard(async () => { for (const id of Object.keys(TESTS)) await run(id); });
+  else if (b.dataset.url) play(b.dataset.url);
+  else if (b.id === 'copy') {
+    const sum = Object.keys(TESTS).filter(id => results[id]).map(id => `${TESTS[id].name}: ${results[id].err ? 'failed, ' + results[id].err : results[id].x.toFixed(2) + 'x real time'}`).join('\n');
+    const text = `Kokoro speed test\n${sum}\n\n${LOG.join('\n')}`;
+    navigator.clipboard.writeText(text).then(() => log('copied'), () => log('copy was not allowed, take a screenshot instead'));
+  } else if (b.id === 'clear') { LOG.length = 0; caches.delete('kokoro-speed-test').then(() => log('test downloads and old results deleted')); }
+});
+await device();
+if (LOG.some(l => l.startsWith('!!!'))) { const l = LOG.filter(l => l.startsWith('!!!')).pop(); $('#dev').insertAdjacentHTML('beforeend', '<br><span class="bad">Last time, ' + l.slice(4) + '. Tap Copy results and send it.</span>'); }
+log('ready');
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 # requires-python = ">=3.13,<3.14"
 # dependencies = [
 #   "kokoro-onnx>=0.6.1",
-#   "mlx-speech>=0.6; sys_platform == 'darwin' and platform_machine == 'arm64'",
+#   "mlx-speech==0.6.0; sys_platform == 'darwin' and platform_machine == 'arm64'",  # exact version: BatchFish uses its inner parts
 #   "tokenizers>=0.22.2,<1.0",  # tokenizers 1.0 removed a function the Fish engine uses
 #   "pymupdf>=1.24",
 #   "soundfile>=0.12",
@@ -14,8 +14,8 @@
 pdf2audiobook: turn a PDF book into an audiobook (.m4b with chapters).
 
 Two voice engines, both running fully on your Mac:
-  kokoro  (default) Kokoro-82M: fast, 27 voices, 310 MB download.
-  fish    Fish Audio S2 Pro (8-bit MLX): more natural and expressive, much slower,
+  kokoro  (default) Kokoro-82M: fast, 28 voices, 310 MB download.
+  fish    Fish Audio S2 Pro (8-bit MLX): more natural and expressive, slower,
           about 5 GB download, Apple Silicon only. It clones a narrator voice: by default
           a Kokoro voice (--voice), or your own recording (--ref-audio and --ref-text).
 
@@ -23,6 +23,7 @@ Two voice engines, both running fully on your Mac:
     uv run pdf2audiobook.py "My Book.pdf" --text-only             # check the cleaned text first
     uv run pdf2audiobook.py "My Book.pdf" --preview               # first ~3 minutes only
     uv run pdf2audiobook.py "My Book.pdf" --engine fish --preview # try the better voice
+    uv run pdf2audiobook.py "My Book.pdf" --engine fish --batch 16 # fastest, needs about 11 GB of memory
     uv run pdf2audiobook.py "My Book.pdf" --voice bm_george --speed 1.1 --pages 7-312
     uv run pdf2audiobook.py --list-voices
 
@@ -72,6 +73,10 @@ GAP_SENTENCE, GAP_PARAGRAPH, GAP_BEFORE_HEADING, GAP_AFTER_HEADING = 0.12, 0.45,
 # ----------------------------------------------------------------------------- helpers
 def log(msg: str) -> None:
     print(msg, flush=True)
+
+
+def memory_gb() -> float:
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3
 
 
 def fmt_dur(s: float) -> str:
@@ -483,6 +488,14 @@ REF_TEXT = ("The old house stood at the end of a quiet lane, where the morning l
             "Inside, everything was calm, and the only sound was the steady ticking of a clock in the hall.")
 
 
+def one_by_one(engine, texts):
+    for i, t in enumerate(texts):
+        try:
+            yield i, engine.say(t), None
+        except Exception as e:  # never stop the whole book for one odd sentence
+            yield i, None, e
+
+
 class KokoroEngine:
     name = "kokoro"
 
@@ -497,17 +510,22 @@ class KokoroEngine:
         self.lang = "en-gb" if voice.startswith("b") else "en-us"
         self.sr = 24000
         self.label = f"Kokoro ({voice})"
+        self.batch = 1
 
     def say(self, text: str) -> np.ndarray:
         samples, _ = self.tts.create(speakable(text), voice=self.voice, speed=self.speed, lang=self.lang)
         return samples.astype(np.float32)
+
+    def say_many(self, texts):
+        """Yields (index, sound, error) for every text."""
+        yield from one_by_one(self, texts)
 
 
 class FishEngine:
     """Fish Audio S2 Pro on Apple Silicon (MLX), cloning one narrator voice for the whole book."""
     name = "fish"
 
-    def __init__(self, voice: str, ref_audio: Path | None, ref_text: str | None, work: Path):
+    def __init__(self, voice: str, ref_audio: Path | None, ref_text: str | None, work: Path, batch: int = 1):
         try:
             import mlx_speech
         except ImportError:
@@ -530,24 +548,226 @@ class FishEngine:
         self.ref = self.model.prepare_reference(str(ref), reference_text=text)
         self.sr = self.model.generate("Ready.", reference_audio=self.ref, max_new_tokens=256).sample_rate
         self.ref_id = hashlib.sha1(Path(ref).read_bytes() + text.encode()).hexdigest()[:8]
+        self.batch = batch
 
     def _once(self, text: str) -> np.ndarray:
         out = self.model.generate(text, reference_audio=self.ref, max_new_tokens=2048)
         return trim(np.asarray(out.waveform, dtype=np.float32).reshape(-1), self.sr)
 
+    @staticmethod
+    def plain(text: str) -> str:
+        """Fish reads [words in brackets] as stage directions, so use plain punctuation."""
+        return re.sub(r"\s*\[([^\]]*)\]", r", \1,", speakable(text))
+
+    @staticmethod
+    def expected(t: str) -> float:
+        return len(t) / 15.0  # about 15 characters a second
+
+    @staticmethod
+    def sounds_right(dur: float, expect: float) -> bool:
+        """A large model can now and then ramble or cut off."""
+        return 0.45 * expect <= dur <= 2.2 * expect + 1
+
     def say(self, text: str) -> np.ndarray:
-        # Fish reads [words in brackets] as stage directions, so use plain punctuation
-        t = re.sub(r"\s*\[([^\]]*)\]", r", \1,", speakable(text))
-        expect = len(t) / 15.0  # about 15 characters a second
-        best = None
-        for _ in range(3):  # a large model can now and then ramble or cut off: retry those
+        t = self.plain(text)
+        expect, best = self.expected(t), None
+        for _ in range(3):
             a = self._once(t)
             dur = len(a) / self.sr
             if best is None or abs(dur - expect) < abs(len(best) / self.sr - expect):
                 best = a
-            if 0.45 * expect <= dur <= 2.2 * expect + 1:
+            if self.sounds_right(dur, expect):
                 break
         return best
+
+    def say_many(self, texts):
+        """Yields (index, sound, error) for every text; with a batch, in the order they finish."""
+        if self.batch <= 1:
+            yield from one_by_one(self, texts)
+            return
+        speaker = BatchFish(self)
+        plain = [self.plain(t) for t in texts]
+        expect = [self.expected(t) for t in plain]
+        job = lambda i: (i, plain[i], int((2.2 * expect[i] + 1) * speaker.fps) + 20)  # stops rambling early
+        jobs, tries, best = deque(job(i) for i in range(len(texts))), Counter(), {}
+        for i, codes, error in speaker.codes(jobs, self.batch):
+            tries[i] += 1
+            a = np.zeros(0, np.float32)
+            if codes.shape[1]:
+                a = trim(np.asarray(self.model._runtime.codec.decode(speaker.mx.array(codes)), dtype=np.float32).reshape(-1), self.sr)
+            dur = len(a) / self.sr
+            if i not in best or abs(dur - expect[i]) < abs(len(best[i]) / self.sr - expect[i]):
+                best[i] = a
+            if error is None and tries[i] < 3 and not self.sounds_right(dur, expect[i]):
+                jobs.appendleft(job(i))  # speak it again, before anything new
+                continue
+            a = best.pop(i)
+            yield i, (a if len(a) else None), (None if len(a) else error or "no sound")
+
+
+class BatchFish:
+    """Speak many passages together on one copy of Fish S2 Pro.
+
+    For every slice of sound the Mac has to read the whole 5 GB model from memory. Alone, one passage
+    pays for that read; in a batch, all passages share it. When a passage ends, the next one takes its
+    place, so the batch stays full until the text runs out.
+
+    Each passage keeps its own positions and its own mask, so it never sees its neighbours: the result
+    is the same as speaking it alone.
+    """
+
+    def __init__(self, engine: FishEngine):
+        import mlx.core as mx
+        import mlx_speech.generation.fish_s2_pro as gen
+        from mlx_speech.models.fish_s2_pro.cache import KVCache
+        from mlx_speech.models.fish_s2_pro.model import ForwardResult
+
+        self.mx, self.gen, self.KVCache, self.Result = mx, gen, KVCache, ForwardResult
+        self.rt, self.ref, self.sr = engine.model._runtime, engine.ref, engine.sr
+        self.fps = 44100 / 2048  # slices of sound per second
+
+    # one step of the model for all rows; every row has its own position and mask
+    def _forward(self, frame, positions, cache, mask):
+        mx, m = self.mx, self.rt.model
+        tc = self.rt.config.text_config
+        inv = 1.0 / (float(tc.rope_base) ** (mx.arange(0, tc.head_dim, 2, dtype=mx.float32) / float(tc.head_dim)))
+        ang = mx.array(positions, dtype=mx.float32)[:, None] * inv[None, :]
+        cos, sin = mx.cos(ang)[:, None, None, :], mx.sin(ang)[:, None, None, :]
+
+        def rotate(x):
+            p = x.astype(mx.float32).reshape(*x.shape[:-1], -1, 2)
+            c, s = cos.astype(x.dtype), sin.astype(x.dtype)
+            a, b = p[..., 0], p[..., 1]
+            return mx.stack([a * c - b * s, b * c + a * s], axis=-1).reshape(x.shape).astype(x.dtype)
+
+        x = m._embed(frame)
+        for i, layer in enumerate(m.layers):
+            at = layer.attention
+            h = layer.attention_norm(x)
+            B, L, _ = h.shape
+            q, k, v = mx.split(at.wqkv(h), [at.q_size, at.q_size + at.kv_size], axis=-1)
+            q = q.reshape(B, L, at.n_head, at.head_dim).transpose(0, 2, 1, 3)
+            k = k.reshape(B, L, at.n_local_heads, at.head_dim).transpose(0, 2, 1, 3)
+            v = v.reshape(B, L, at.n_local_heads, at.head_dim).transpose(0, 2, 1, 3)
+            if hasattr(at, "q_norm"):
+                q, k = at.q_norm(q), at.k_norm(k)
+            q, k = rotate(q), rotate(k)
+            cache.update(i, k, v)
+            k, v = cache.get(i)
+            o = mx.fast.scaled_dot_product_attention(q, k, v, scale=at.scale, mask=mask)
+            x = x + at.wo(o.transpose(0, 2, 1, 3).reshape(B, L, at.n_head * at.head_dim))
+            x = x + layer.feed_forward(layer.ffn_norm(x))
+        out = m.norm(x)
+        return self.Result(logits=m.embeddings.as_linear(out), hidden_states=m.fast_project_in(out))
+
+    def _merge(self, cache, valid, keep, fresh):
+        """New cache holding the kept rows plus freshly started ones, with unused slots squeezed out."""
+        mx = self.mx
+        slots = [np.flatnonzero(valid[r]) for r in keep]
+        sizes = [len(s) for s in slots] + [c.offset for c in fresh]
+        T = max(sizes)
+        n_layers = self.rt.config.text_config.n_layer
+        out = self.KVCache(n_layers, self.rt.config.text_config.dim, max_length=1 << 20)
+        idx = None
+        if keep:
+            pad = np.zeros((len(keep), T), dtype=np.int32)
+            for r, s in enumerate(slots):
+                pad[r, :len(s)] = s
+            idx = mx.array(pad)[:, None, :, None]
+            rows = mx.array(np.array(keep, dtype=np.int32))
+        for i in range(n_layers):
+            both = []
+            for which in (0, 1):
+                part = []
+                if keep:
+                    a = cache.get(i)[which][rows]
+                    part.append(mx.take_along_axis(a, mx.broadcast_to(idx, (a.shape[0], a.shape[1], T, a.shape[3])), axis=2))
+                for c in fresh:
+                    a = c.get(i)[which]
+                    gap = T - a.shape[2]
+                    part.append(mx.pad(a, [(0, 0), (0, 0), (0, gap), (0, 0)]) if gap else a)
+                both.append(mx.concatenate(part, axis=0))
+            mx.eval(both)
+            out.update(i, *both)
+            mx.eval(out._keys[i], out._values[i])
+            if cache is not None:
+                cache._keys[i] = cache._values[i] = None  # free the old layer before the next one
+        nv = np.zeros((len(sizes), T), dtype=bool)
+        for r, n in enumerate(sizes):
+            nv[r, :n] = True
+        return out, nv
+
+    def codes(self, jobs, size):
+        """jobs: a deque of (key, text, most slices allowed), which may be added to while this runs.
+        Yields (key, codes, error) as passages finish."""
+        mx, gen, rt = self.mx, self.gen, self.rt
+        nq = rt.config.audio_decoder_config.num_codebooks
+        fast = rt._compiled_fast_forward()
+        merges = 0
+        rows, cache, valid, hidden = [], None, None, None  # rows: one dict per passage being spoken
+        while True:
+            # 1. drop finished passages and start new ones in their place
+            keep = [r for r, row in enumerate(rows) if not row["done"]]
+            fresh, new_rows, hs = [], [], []
+            while jobs and len(keep) + len(fresh) < size:
+                key, text, cap = jobs.popleft()
+                try:
+                    prompt = rt._build_generation_prompt(text, reference_text=self.ref.reference_text,
+                                                         reference_codes=self.ref.reference_codes)
+                except Exception as e:  # never stop the whole book for one odd sentence
+                    yield key, np.zeros((nq, 0), np.int32), e
+                    continue
+                c, fw = rt._prefill(prompt, 1)
+                pair, h = rt._sample_semantic_pair(fw), fw.hidden_states[:, -1:, :]
+                mx.eval(pair, h)
+                fresh.append(c)
+                hs.append(h)
+                new_rows.append({"key": key, "cap": cap, "pos": c.offset, "pick": pair.tolist(),
+                                 "recent": [], "out": [], "done": False})
+            if not keep and not fresh:
+                if jobs:
+                    continue
+                return
+            if fresh or len(keep) < len(rows):
+                hidden = mx.concatenate(([hidden[mx.array(keep)]] if keep else []) + hs, axis=0)
+                mx.eval(hidden)
+                cache, valid = self._merge(cache, valid, keep, fresh)
+                rows = [rows[r] for r in keep] + new_rows
+                merges += 1
+                if merges % 20 == 0:
+                    mx.clear_cache()  # hand unused memory back during a long book
+
+            # 2. choose the next slice for every passage (same rules as the library)
+            for row in rows:
+                main, fallback = row["pick"]
+                row["token"] = t = fallback if main in row["recent"] else main
+                if t in rt._stop_ids or len(row["out"]) >= row["cap"]:
+                    row["done"] = True
+            if any(row["done"] for row in rows):
+                for row in rows:
+                    if row["done"]:
+                        yield row["key"], (np.stack(row["out"], axis=1) if row["out"] else np.zeros((nq, 0), np.int32)), None
+                continue  # nothing was spoken yet, so the others simply carry on
+            tokens = np.array([row["token"] for row in rows], dtype=np.int32)
+            cb = mx.array(np.array([rt._semantic_code_from_token_id(int(t)) for t in tokens], dtype=np.int32)[:, None])
+            for _ in range(1, nq):
+                nxt = gen._sample_token(fast(hidden, cb), temperature=gen._DEFAULT_TEMPERATURE,
+                                        top_p=gen._DEFAULT_TOP_P, top_k=gen._DEFAULT_TOP_K)
+                cb = mx.concatenate([cb, nxt[:, None]], axis=1)
+            frame = mx.concatenate([mx.array(tokens[:, None]), cb], axis=1)[:, :, None]
+
+            # 3. one step of the big model for all passages together
+            valid = np.concatenate([valid, np.ones((len(rows), 1), dtype=bool)], axis=1)
+            mask = None if valid.all() else mx.array(valid)[:, None, None, :]
+            fw = self._forward(frame, [row["pos"] for row in rows], cache, mask)
+            hidden, pair = fw.hidden_states, rt._sample_semantic_pair(fw)
+            mx.eval(pair, hidden, cb)
+            picks, n = pair.tolist(), len(rows)
+            for r, (row, c) in enumerate(zip(rows, np.array(cb))):
+                row["out"].append(c)
+                row["recent"] = (row["recent"] + [row["token"]])[-gen._RAS_WINDOW:]
+                row["pick"] = [picks[r], picks[n + r]]
+                row["pos"] += 1
 
 
 def main() -> None:
@@ -556,6 +776,10 @@ def main() -> None:
     ap.add_argument("--engine", choices=["kokoro", "fish"], default="kokoro",
                     help="kokoro: fast (default). fish: Fish Audio S2 Pro, more natural, much slower, Apple Silicon only")
     ap.add_argument("--voice", default="af_heart", help="voice name, see --list-voices (default af_heart)")
+    ap.add_argument("--batch", type=int, metavar="N",
+                    help="fish engine: how many passages to speak together, for example 8 or 16. More is faster but needs more "
+                         "memory (8: about 10 GB, 16: about 11 GB). Default: 16 on a Mac with 24 GB or more, otherwise 8. "
+                         "1 speaks one at a time")
     ap.add_argument("--ref-audio", type=Path, help="fish engine: a 10 to 20 second recording of the narrator voice you want")
     ap.add_argument("--ref-text", help="fish engine: the exact words spoken in --ref-audio")
     ap.add_argument("--speed", type=float, default=1.0, help="0.5 to 2.0 (default 1.0; Apple Books can also change speed)")
@@ -581,6 +805,10 @@ def main() -> None:
         sys.exit(f"File not found: {a.pdf}")
     if a.voice not in VOICES:
         sys.exit(f"Unknown voice {a.voice}. Use --list-voices.")
+    if a.batch is not None and not 1 <= a.batch <= 64:
+        sys.exit("--batch must be between 1 and 64.")
+    if a.batch and a.engine != "fish":
+        log("Note: --batch only applies to --engine fish, so it is ignored.")
     o = argparse.Namespace(headers=not a.keep_headers, page_numbers=not a.keep_page_numbers,
                            footnotes=not a.keep_footnotes, citations=not a.keep_citations)
 
@@ -632,13 +860,14 @@ def main() -> None:
     work.mkdir(exist_ok=True)
     global SR
     if a.engine == "fish":
-        tts = FishEngine(a.voice, a.ref_audio, a.ref_text, work)
+        batch = a.batch or (16 if memory_gb() >= 23 else 8)
+        tts = FishEngine(a.voice, a.ref_audio, a.ref_text, work, batch)
         engine_key = ["fish", tts.ref_id]
     else:
         tts = KokoroEngine(a.voice, a.speed)
         engine_key = ["kokoro", a.voice, a.speed]
     SR = tts.sr
-    log(f"Voice: {tts.label}")
+    log(f"Voice: {tts.label}" + (f", {tts.batch} passages at a time" if tts.batch > 1 else ""))
 
     # 3. speak, chapter by chapter (finished chapters are kept if the run stops)
     import soundfile as sf
@@ -646,23 +875,23 @@ def main() -> None:
     todo_chars = sum(len(b["x"]) for c in chaps for b in c["blocks"])
     done_chars, t0, audio_sec = 0, time.time(), 0.0
     recent = deque()  # (time, audio seconds, characters) over the last minute, for the current speed
-    durations, timelines = [], []
-    for ci, c in enumerate(chaps, 1):
-        sig = hashlib.sha1(json.dumps([c["blocks"], engine_key]).encode()).hexdigest()[:12]
-        wav = work / f"ch{ci:04d}-{sig}.wav"
-        chars = sum(len(b["x"]) for b in c["blocks"])
-        tl_file = wav.with_suffix(".json")
-        if wav.exists() and tl_file.exists():
-            durations.append(sf.info(str(wav)).duration)
-            timelines.append(json.loads(tl_file.read_text(encoding="utf-8")))
-            done_chars += chars
-            continue
+    durations, timelines = [None] * len(chaps), [None] * len(chaps)
+
+    def files_of(ci):
+        sig = hashlib.sha1(json.dumps([chaps[ci]["blocks"], engine_key]).encode()).hexdigest()[:12]
+        wav = work / f"ch{ci + 1:04d}-{sig}.wav"
+        return wav, wav.with_suffix(".json")
+
+    def write_chapter(ci, plan, sounds):
+        """Join a chapter's sounds with pauses, and note when each sentence starts."""
         parts, prev_kind, tl, pos = [], None, [], 0  # pos counts samples in this chapter
+
         def add(x):
             nonlocal pos
             parts.append(x)
             pos += len(x)
-        for b in c["blocks"]:
+
+        for b, pieces in plan:
             if b["k"] == "h":
                 if prev_kind:
                     add(silence(GAP_BEFORE_HEADING))
@@ -671,52 +900,84 @@ def main() -> None:
             elif prev_kind:
                 add(silence(GAP_PARAGRAPH))
             entry = [b["k"], b["p"] + 1, []]
-            for k, g in enumerate(groups(sentences(b["x"]))):
+            for k, (g, n) in enumerate(pieces):
                 if k:
                     add(silence(GAP_SENTENCE))
-                text = " ".join(g)
                 start = pos
-                try:
-                    samples = tts.say(text)
-                    add(samples)
-                    audio_sec += len(samples) / SR
-                except Exception as e:  # never stop the whole book for one odd sentence
-                    print(f"\n  Skipped a passage the voice could not read ({e}): {text[:60]}...")
+                if sounds[n] is not None:
+                    add(sounds[n])
                 # share the piece's time among its sentences by their spoken length
                 w = [max(1, len(speakable(s))) for s in g]
                 span, acc = pos - start, 0
                 for s, wi in zip(g, w):
                     entry[2].append([s, round((start + span * acc / sum(w)) * 1000 / SR)])
                     acc += wi
-                done_chars += len(text)
-                now = time.time()
-                el = now - t0
-                frac = min(1.0, done_chars / max(1, todo_chars))
-                # Speed and time left come from the last minute, so a slow spell (the Mac asleep or busy)
-                # does not drag the numbers down for the rest of the run.
-                recent.append((now, audio_sec, done_chars))
-                while len(recent) > 2 and now - recent[0][0] > 60:
-                    recent.popleft()
-                span = now - recent[0][0]
-                if span > 5:
-                    rt = (audio_sec - recent[0][1]) / span
-                    cps = (done_chars - recent[0][2]) / span
-                else:
-                    rt, cps = (audio_sec / el if el else 0), (done_chars / el if el else 0)
-                eta = (todo_chars - done_chars) / cps if cps > 0 and el > 5 else 0
-                print(f"\r  Chapter {ci}/{len(chaps)}  {frac * 100:5.1f}%  {rt:4.1f}x real time  "
-                      f"{('about ' + fmt_dur(eta) + ' left') if eta else ''}   ", end="", flush=True)
             prev_kind = b["k"]
             if entry[2]:
                 tl.append(entry)
         add(silence(1.2))
-        data = np.concatenate(parts) if parts else silence(0.5)
+        data = np.concatenate(parts)
+        wav, tl_file = files_of(ci)
         tmp = wav.with_suffix(".part.wav")
         sf.write(str(tmp), data, SR, subtype="PCM_16")
         tmp.rename(wav)
         tl_file.write_text(json.dumps(tl, ensure_ascii=False), encoding="utf-8")
-        timelines.append(tl)
-        durations.append(len(data) / SR)
+        timelines[ci], durations[ci] = tl, len(data) / SR
+
+    # List every passage still to be spoken. With a batch, passages of the next chapter fill the places
+    # that come free at the end of a chapter, so the batch stays full.
+    texts, chapter_of, plans, waiting, sounds = [], [], {}, {}, {}
+    for ci, c in enumerate(chaps):
+        wav, tl_file = files_of(ci)
+        if wav.exists() and tl_file.exists():
+            durations[ci] = sf.info(str(wav)).duration
+            timelines[ci] = json.loads(tl_file.read_text(encoding="utf-8"))
+            done_chars += sum(len(b["x"]) for b in c["blocks"])
+            continue
+        plan = []
+        for b in c["blocks"]:
+            pieces = []
+            for g in groups(sentences(b["x"])):
+                pieces.append((g, len(texts)))
+                texts.append(" ".join(g))
+                chapter_of.append(ci)
+            plan.append((b, pieces))
+        plans[ci], waiting[ci] = plan, sum(len(p) for _, p in plan)
+        if not waiting[ci]:
+            write_chapter(ci, plan, sounds)
+
+    finished = sum(d is not None for d in durations)
+    for i, samples, error in tts.say_many(texts):
+        if samples is None:
+            print(f"\n  Skipped a passage the voice could not read ({error}): {texts[i][:60]}...")
+        else:
+            audio_sec += len(samples) / SR
+        sounds[i] = samples
+        ci = chapter_of[i]
+        waiting[ci] -= 1
+        if not waiting[ci]:
+            write_chapter(ci, plans.pop(ci), sounds)
+            for n in [n for n in sounds if chapter_of[n] == ci]:
+                del sounds[n]
+            finished += 1
+        done_chars += len(texts[i])
+        now = time.time()
+        el = now - t0
+        frac = min(1.0, done_chars / max(1, todo_chars))
+        # Speed and time left come from the last minute, so a slow spell (the Mac asleep or busy)
+        # does not drag the numbers down for the rest of the run.
+        recent.append((now, audio_sec, done_chars))
+        while len(recent) > 2 and now - recent[0][0] > 60:
+            recent.popleft()
+        span = now - recent[0][0]
+        if span > 5:
+            rt = (audio_sec - recent[0][1]) / span
+            cps = (done_chars - recent[0][2]) / span
+        else:
+            rt, cps = (audio_sec / el if el else 0), (done_chars / el if el else 0)
+        eta = (todo_chars - done_chars) / cps if cps > 0 and el > 5 else 0
+        print(f"\r  {finished} of {len(chaps)} chapters done  {frac * 100:5.1f}%  {rt:4.1f}x real time  "
+              f"{('about ' + fmt_dur(eta) + ' left') if eta else ''}   ", end="", flush=True)
     print()
 
     # 4. package as .m4b with chapters and cover
@@ -725,10 +986,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         files = sorted(p for p in work.glob("ch*") if ".part." not in p.name)
-        wanted = []
-        for ci, c in enumerate(chaps, 1):
-            sig = hashlib.sha1(json.dumps([c["blocks"], engine_key]).encode()).hexdigest()[:12]
-            wanted.append(work / f"ch{ci:04d}-{sig}.wav")
+        wanted = [files_of(ci)[0] for ci in range(len(chaps))]
         (td / "list.txt").write_text("".join(f"file '{str(p).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n" for p in wanted))
         esc = lambda s: re.sub(r"([=;#\\\n])", r"\\\1", s)
         meta_txt = [";FFMETADATA1", f"title={esc(title)}", f"album={esc(title)}", f"artist={esc(author)}",

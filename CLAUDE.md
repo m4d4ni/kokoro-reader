@@ -173,7 +173,13 @@ Options: `--text-only`, `--preview`, `--voice`, `--speed`, `--pages 9-310`, `--e
 - The owner reported "some bugs" in the app that he will describe later. Ask him for them first.
 - New UI, sleep timer and bookmarks were built and tested in headless Chrome (light and dark, PDF,
   audiobook, Kokoro playback) but not yet tried by the owner on his iPhone.
-- Fish engine: the tokenizers fix is in, but a full Fish run has not been confirmed yet.
+- Fish engine: batching (`--batch`, class `BatchFish`) gave 5.3x real time at 16 against 1.08x one at a
+  time on the owner's 24 GB M5, and he found the sound just as good (`tools/fish_speed_test.py`). A full book
+  with it is not confirmed yet. `BatchFish` uses inner parts of mlx-speech, so its version is pinned (0.6.0).
+- WebGPU: `gpu-test/` is a separate test page (needs https, so it only works on the public site). It
+  compares the processor (int8) with WebGPU fp16 and fp32 on the owner's iPhone. On the iPhone the app now makes speech at
+  about 0.45x with 1 engine and 0.7x with 2. `sw.js` must keep ignoring `/gpu-test/`. If the result is
+  poor, remove the folder and its name in deploy.yml. Next idea otherwise: saved audio plus "Prepare ahead".
 - Port the converter's newer clean-up to `clean()` in `index.html`: chapter-level grouping
   (`MAJOR`), joining heading words on one baseline, upper-case hyphen rejoin, `Chapter I: Title`
   labels, skipping contents and index.

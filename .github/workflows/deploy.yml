@@ -44,7 +44,7 @@ jobs:
       - name: Collect the site files
         run: |
           mkdir _site
-          cp -r index.html *.js *.png manifest.webmanifest lib model voices _site/
+          cp -r index.html *.js *.png manifest.webmanifest lib model voices gpu-test _site/
 
       - uses: actions/configure-pages@v5
 
